@@ -121,14 +121,20 @@ export default function AuthCard({ initialTab = 'signin' }: AuthCardProps) {
 
     savePendingGoogleEmail(cleanEmail);
 
-    // Pre-register the user's email in Supabase immediately before redirecting to Google OAuth
+    // Pre-register the user's email in Supabase Authentication before redirecting to Google OAuth
+    setLoading(true);
     const preUser = buildUserFromGoogleEmail(cleanEmail);
-    fetch('/api/auth/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: preUser, preRegisterOnly: true }),
-      keepalive: true,
-    }).catch(() => {});
+    try {
+      await Promise.race([
+        fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: preUser, preRegisterOnly: true }),
+          keepalive: true,
+        }),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    } catch {}
 
     // If Google already verified the user in the current callback (4/0A), finalize immediately
     if (googleVerified) {
@@ -136,7 +142,6 @@ export default function AuthCard({ initialTab = 'signin' }: AuthCardProps) {
       return;
     }
 
-    setLoading(true);
     try {
       const origin = window.location.origin;
       try {

@@ -183,12 +183,13 @@ begin
     ) values (
       gen_random_uuid(),
       v_user_id,
-      v_clean_email,
+      v_user_id::text,
       jsonb_build_object(
         'sub', v_user_id::text,
         'email', v_clean_email,
         'full_name', v_name,
-        'email_verified', true
+        'email_verified', true,
+        'phone_verified', false
       ),
       'email',
       now(),

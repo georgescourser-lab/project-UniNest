@@ -33,6 +33,8 @@ export async function POST(req: NextRequest) {
         success: true,
         preRegistered: true,
         syncedToSupabase: syncResult.synced,
+        syncedToAuth: syncResult.authSynced,
+        syncedToTable: syncResult.tableSynced,
         user: {
           id: syncResult.id,
           email: syncResult.email,
@@ -70,6 +72,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       syncedToSupabase: syncResult.synced,
+      syncedToAuth: syncResult.authSynced,
+      syncedToTable: syncResult.tableSynced,
       user: payload,
     });
   } catch (err: any) {

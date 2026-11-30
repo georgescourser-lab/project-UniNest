@@ -461,25 +461,29 @@
       return;
     }
 
-    if (cleanEmail) {
-      try {
-        localStorage.setItem('uninest_pending_google_email', cleanEmail);
-        localStorage.setItem('uninest_last_google_email', cleanEmail);
-        document.cookie = `uninest_pending_google_email=${encodeURIComponent(cleanEmail)}; path=/; max-age=900; SameSite=Lax`;
-        fetch('/api/auth/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user: buildUserFromGoogleEmail(cleanEmail), preRegisterOnly: true }),
-          keepalive: true,
-        }).catch(() => {});
-      } catch (e) {}
-    }
-
     const btn = document.getElementById('uni-google-btn');
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Redirecting to Google...';
     }
+
+    if (cleanEmail) {
+      try {
+        localStorage.setItem('uninest_pending_google_email', cleanEmail);
+        localStorage.setItem('uninest_last_google_email', cleanEmail);
+        document.cookie = `uninest_pending_google_email=${encodeURIComponent(cleanEmail)}; path=/; max-age=900; SameSite=Lax`;
+        await Promise.race([
+          fetch('/api/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user: buildUserFromGoogleEmail(cleanEmail), preRegisterOnly: true }),
+            keepalive: true,
+          }),
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]);
+      } catch (e) {}
+    }
+
     try {
       const nextUrl =
         window.location.pathname + window.location.search + window.location.hash;
@@ -680,6 +684,17 @@
         if (pendingEmail) {
           const googleUser = buildUserFromGoogleEmail(pendingEmail);
           setStoredUser(googleUser);
+          try {
+            await Promise.race([
+              fetch('/api/auth/session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user: googleUser }),
+                keepalive: true,
+              }),
+              new Promise((resolve) => setTimeout(resolve, 1500)),
+            ]);
+          } catch (e) {}
           showToast('Signed in with Google!', 'success');
           try {
             const savedNext = localStorage.getItem('uninest_auth_next');

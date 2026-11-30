@@ -41,7 +41,7 @@ function deriveSupabasePassword(email: string): string {
 
 declare global {
   // eslint-disable-next-line no-var
-  var __uninestSyncedUserEmails: Set<string> | undefined;
+  var __uninestSyncedAuthUserEmails: Set<string> | undefined;
   // eslint-disable-next-line no-var
   var __uninestUserPgPool: any;
   // eslint-disable-next-line no-var
@@ -85,7 +85,14 @@ export async function ensureUserInSupabase(user: {
   id?: string;
   email: string;
   name?: string;
-}): Promise<{ id: string; email: string; name: string; synced: boolean }> {
+}): Promise<{
+  id: string;
+  email: string;
+  name: string;
+  synced: boolean;
+  authSynced: boolean;
+  tableSynced: boolean;
+}> {
   const cleanEmail = (user.email || '').trim().toLowerCase();
   const displayName =
     (user.name || '').trim() ||
@@ -97,7 +104,14 @@ export async function ensureUserInSupabase(user: {
   const resolvedId = normalizeUserUuid(user.id, cleanEmail);
 
   if (!cleanEmail || !cleanEmail.includes('@')) {
-    return { id: resolvedId, email: cleanEmail, name: displayName, synced: false };
+    return {
+      id: resolvedId,
+      email: cleanEmail,
+      name: displayName,
+      synced: false,
+      authSynced: false,
+      tableSynced: false,
+    };
   }
 
   const role = VERIFIED_AGENT_EMAILS.includes(cleanEmail) ? 'agent' : 'student';
@@ -108,9 +122,14 @@ export async function ensureUserInSupabase(user: {
   const serviceRoleKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
 
-  let synced = false;
+  let authSynced = false;
+  let tableSynced = false;
 
-  // 1. If SUPABASE_SERVICE_ROLE_KEY is configured, create/update directly via Auth Admin API
+  if (!globalThis.__uninestSyncedAuthUserEmails) {
+    globalThis.__uninestSyncedAuthUserEmails = new Set<string>();
+  }
+
+  // 1. If SUPABASE_SERVICE_ROLE_KEY is configured, create/update directly in auth.users via Auth Admin API
   if (supabaseUrl && serviceRoleKey) {
     try {
       const adminClient = createSupabaseClient(supabaseUrl, serviceRoleKey, {
@@ -127,52 +146,57 @@ export async function ensureUserInSupabase(user: {
         },
       });
       if (!createErr && created?.user) {
-        synced = true;
+        authSynced = true;
+        globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
       } else if (createErr && /already|exists|registered/i.test(createErr.message)) {
-        synced = true;
+        authSynced = true;
+        globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
       }
     } catch {}
   }
 
-  // 2. Call Supabase RPC `register_uninest_user` and upsert `public.users` + `auth.signUp` via publishable key
+  // 2. Call Supabase RPC `register_uninest_user`, upsert `public.users`, and register via `auth.signUp`
   if (supabaseUrl && publishableKey) {
     const statelessClient = createSupabaseClient(supabaseUrl, publishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
     // 2a. Try SECURITY DEFINER RPC function `public.register_uninest_user` (installed via supabase/users-sync.sql)
-    try {
-      const { error: rpcErr } = await statelessClient.rpc('register_uninest_user', {
-        p_email: cleanEmail,
-        p_full_name: displayName,
-      });
-      if (!rpcErr) {
-        synced = true;
-      }
-    } catch {}
+    if (!authSynced) {
+      try {
+        const { error: rpcErr } = await statelessClient.rpc('register_uninest_user', {
+          p_email: cleanEmail,
+          p_full_name: displayName,
+        });
+        if (!rpcErr) {
+          authSynced = true;
+          tableSynced = true;
+          globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
+        }
+      } catch {}
+    }
 
     // 2b. Try upserting into `public.users` table via Data API
-    try {
-      const { error: tableErr } = await statelessClient.from('users').upsert(
-        {
-          id: resolvedId,
-          email: cleanEmail,
-          full_name: displayName,
-          role,
-          last_sign_in_at: new Date().toISOString(),
-        },
-        { onConflict: 'email' }
-      );
-      if (!tableErr) {
-        synced = true;
-      }
-    } catch {}
-
-    // 2c. Register in Supabase Auth (`auth.users`) via `supabase.auth.signUp` (once per server lifecycle per email)
-    if (!globalThis.__uninestSyncedUserEmails) {
-      globalThis.__uninestSyncedUserEmails = new Set<string>();
+    if (!tableSynced) {
+      try {
+        const { error: tableErr } = await statelessClient.from('users').upsert(
+          {
+            id: resolvedId,
+            email: cleanEmail,
+            full_name: displayName,
+            role,
+            last_sign_in_at: new Date().toISOString(),
+          },
+          { onConflict: 'email' }
+        );
+        if (!tableErr) {
+          tableSynced = true;
+        }
+      } catch {}
     }
-    if (!synced && !globalThis.__uninestSyncedUserEmails.has(cleanEmail)) {
+
+    // 2c. Register directly in Supabase Auth (`auth.users`) via `supabase.auth.signUp`
+    if (!authSynced && !globalThis.__uninestSyncedAuthUserEmails.has(cleanEmail)) {
       try {
         const signUpRes: any = await Promise.race([
           statelessClient.auth.signUp({
@@ -190,14 +214,14 @@ export async function ensureUserInSupabase(user: {
         ]);
         if (signUpRes && !signUpRes.timedOut) {
           if (!signUpRes.error && signUpRes.data?.user) {
-            synced = true;
-            globalThis.__uninestSyncedUserEmails.add(cleanEmail);
+            authSynced = true;
+            globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
           } else if (
             signUpRes.error &&
             /already registered|already exists/i.test(signUpRes.error.message || '')
           ) {
-            synced = true;
-            globalThis.__uninestSyncedUserEmails.add(cleanEmail);
+            authSynced = true;
+            globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
           }
         }
       } catch {}
@@ -205,58 +229,75 @@ export async function ensureUserInSupabase(user: {
   }
 
   // 3. Direct Postgres connection fallback (when DATABASE_URL is connected)
-  const pool = getPgPool();
-  if (pool) {
-    try {
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS public.users (
-          id uuid PRIMARY KEY,
-          email text UNIQUE NOT NULL,
-          full_name text,
-          role text NOT NULL DEFAULT 'student',
-          created_at timestamptz NOT NULL DEFAULT now(),
-          last_sign_in_at timestamptz NOT NULL DEFAULT now()
+  if (!authSynced || !tableSynced) {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS public.users (
+            id uuid PRIMARY KEY,
+            email text UNIQUE NOT NULL,
+            full_name text,
+            role text NOT NULL DEFAULT 'student',
+            created_at timestamptz NOT NULL DEFAULT now(),
+            last_sign_in_at timestamptz NOT NULL DEFAULT now()
+          );
+        `);
+        await pool.query(
+          `INSERT INTO public.users (id, email, full_name, role, created_at, last_sign_in_at)
+           VALUES ($1::uuid, $2, $3, $4, now(), now())
+           ON CONFLICT (email) DO UPDATE SET
+             full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
+             role = EXCLUDED.role,
+             last_sign_in_at = now()`,
+          [resolvedId, cleanEmail, displayName, role]
         );
-      `);
-      await pool.query(
-        `INSERT INTO public.users (id, email, full_name, role, created_at, last_sign_in_at)
-         VALUES ($1::uuid, $2, $3, $4, now(), now())
-         ON CONFLICT (email) DO UPDATE SET
-           full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
-           role = EXCLUDED.role,
-           last_sign_in_at = now()`,
-        [resolvedId, cleanEmail, displayName, role]
-      );
-      await pool
-        .query(
-          `INSERT INTO auth.users (
-             instance_id, id, aud, role, email, encrypted_password,
-             email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
-             created_at, updated_at, is_sso_user, is_anonymous
-           )
-           SELECT
-             '00000000-0000-0000-0000-000000000000'::uuid,
-             $1::uuid,
-             'authenticated',
-             'authenticated',
-             $2,
-             '',
-             now(),
-             '{"provider":"google","providers":["google","email"]}'::jsonb,
-             jsonb_build_object('full_name', $3::text, 'display_name', $3::text, 'email', $2::text, 'email_verified', true),
-             now(),
-             now(),
-             false,
-             false
-           WHERE NOT EXISTS (SELECT 1 FROM auth.users WHERE email = $2)`,
-          [resolvedId, cleanEmail, displayName]
-        )
-        .catch(() => {});
-      synced = true;
-    } catch {
-      globalThis.__uninestUserPgFailedAt = Date.now();
+        tableSynced = true;
+
+        if (!authSynced) {
+          const authInsertRes = await pool
+            .query(
+              `INSERT INTO auth.users (
+                 instance_id, id, aud, role, email, encrypted_password,
+                 email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+                 created_at, updated_at, is_sso_user, is_anonymous
+               )
+               SELECT
+                 '00000000-0000-0000-0000-000000000000'::uuid,
+                 $1::uuid,
+                 'authenticated',
+                 'authenticated',
+                 $2,
+                 '',
+                 now(),
+                 '{"provider":"google","providers":["google","email"]}'::jsonb,
+                 jsonb_build_object('full_name', $3::text, 'display_name', $3::text, 'email', $2::text, 'email_verified', true),
+                 now(),
+                 now(),
+                 false,
+                 false
+               WHERE NOT EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = $2)
+               RETURNING id`,
+              [resolvedId, cleanEmail, displayName]
+            )
+            .catch(() => null);
+          if (authInsertRes) {
+            authSynced = true;
+            globalThis.__uninestSyncedAuthUserEmails.add(cleanEmail);
+          }
+        }
+      } catch {
+        globalThis.__uninestUserPgFailedAt = Date.now();
+      }
     }
   }
 
-  return { id: resolvedId, email: cleanEmail, name: displayName, synced };
+  return {
+    id: resolvedId,
+    email: cleanEmail,
+    name: displayName,
+    synced: authSynced || tableSynced,
+    authSynced,
+    tableSynced,
+  };
 }
