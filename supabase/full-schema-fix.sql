@@ -78,7 +78,17 @@ create table if not exists public.properties (
   updated_at timestamptz not null default now()
 );
 
-create index if not exists properties_campus_idx on public.properties (campus);
+-- Add missing columns to existing table (safe — no-op if already present)
+alter table public.properties add column if not exists images   jsonb    default '[]'::jsonb;
+alter table public.properties add column if not exists videos   jsonb    default '[]'::jsonb;
+alter table public.properties add column if not exists amenities jsonb   default '[]'::jsonb;
+alter table public.properties add column if not exists is_sold  boolean  not null default false;
+alter table public.properties add column if not exists campus   text;
+alter table public.properties add column if not exists description text;
+alter table public.properties add column if not exists distance text;
+alter table public.properties add column if not exists updated_at timestamptz not null default now();
+
+create index if not exists properties_campus_idx  on public.properties (campus);
 create index if not exists properties_is_sold_idx on public.properties (is_sold);
 
 alter table public.properties enable row level security;
@@ -314,6 +324,15 @@ create table if not exists public.agents (
   campus text,
   created_at timestamptz not null default now()
 );
+
+-- Add missing columns to existing agents table
+alter table public.agents add column if not exists email          text unique;
+alter table public.agents add column if not exists whatsapp       text;
+alter table public.agents add column if not exists rating         numeric(3,1) default 4.9;
+alter table public.agents add column if not exists reviews        integer default 0;
+alter table public.agents add column if not exists listings_count integer default 0;
+alter table public.agents add column if not exists campus         text;
+alter table public.agents add column if not exists created_at     timestamptz not null default now();
 
 alter table public.agents enable row level security;
 
