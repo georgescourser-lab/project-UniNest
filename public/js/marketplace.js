@@ -75,6 +75,34 @@
   let serverMarketplaceItems = [];
   let isFetchingServerItems = false;
 
+  // =========================================================================
+  // Live Broadcast Channel — instantly pushes changes to all open tabs/windows
+  // =========================================================================
+  const _liveChannel = typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel('uninest-live-sync')
+    : null;
+
+  function broadcastLiveChange(reason) {
+    try {
+      if (_liveChannel) {
+        _liveChannel.postMessage({ type: 'uninest-live-change', reason: reason || 'update' });
+      }
+      // Also dispatch a local custom event so live-sync.js listeners fire
+      window.dispatchEvent(new CustomEvent('uninest:live-change', {
+        detail: { source: reason || 'marketplace' }
+      }));
+    } catch (e) {}
+  }
+
+  // Listen for broadcasts from other tabs and refresh immediately
+  if (_liveChannel) {
+    _liveChannel.onmessage = function(event) {
+      if (event.data && event.data.type === 'uninest-live-change') {
+        syncMarketplaceFromServer();
+      }
+    };
+  }
+
   function getDeletedRefsSet() {
     const deleted = new Set();
     try {
@@ -141,6 +169,36 @@
 
   // Auto-sync on script load
   syncMarketplaceFromServer();
+
+  // =========================================================================
+  // Polling — re-fetch every 15 seconds so new/approved items appear fast
+  // across ALL accounts and devices without needing a page reload
+  // =========================================================================
+  (function startPolling() {
+    var POLL_INTERVAL_MS = 15000; // 15 seconds
+    var _lastPollAt = Date.now();
+    var _pollTimer = null;
+
+    function poll() {
+      _lastPollAt = Date.now();
+      syncMarketplaceFromServer();
+      _pollTimer = setTimeout(poll, POLL_INTERVAL_MS);
+    }
+
+    // Start polling after the initial load settles
+    _pollTimer = setTimeout(poll, POLL_INTERVAL_MS);
+
+    // Pause polling when tab is hidden, resume when visible — saves bandwidth
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') {
+        if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
+      } else {
+        // Immediately sync on tab focus (catches up missed updates)
+        syncMarketplaceFromServer();
+        if (!_pollTimer) { _pollTimer = setTimeout(poll, POLL_INTERVAL_MS); }
+      }
+    });
+  })();
 
   // Retrieve public catalog items (Private contact information strictly excluded)
   function getAllItems() {
@@ -943,6 +1001,8 @@
         closePostModal();
 
         if (isLiveNow) {
+          // ✅ Broadcast to ALL other open tabs/accounts so they refresh immediately
+          broadcastLiveChange('new-live-item');
           showToast(`✓ Item "${savedItem.title}" (${savedItem.listingRef}) is now LIVE on the marketplace across all accounts!`);
         } else {
           alert(
@@ -1999,6 +2059,8 @@
         if (res.ok) {
           fetchAgentPendingSubmissions(currentAgent);
           syncMarketplaceFromServer();
+          // ✅ Broadcast to ALL other tabs & accounts so they refresh immediately
+          broadcastLiveChange('approve');
         }
       })
       .catch(function(err) {

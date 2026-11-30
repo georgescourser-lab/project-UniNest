@@ -146,6 +146,10 @@ export async function GET(req: NextRequest) {
       removedRefs: Array.from(removedRefsSet),
       total: responseItems.length,
       updatedAt: db.updatedAt || new Date().toISOString(),
+    }, {
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+      },
     });
   } catch (err: any) {
     console.error('GET /api/marketplace error:', err);

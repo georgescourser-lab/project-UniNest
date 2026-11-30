@@ -825,7 +825,7 @@ export async function getCloudDatabase(forceRefresh = false): Promise<CloudDatab
   const cached = globalThis.__uninestLiveCloudDb;
   const ts = globalThis.__uninestLiveCloudDbTimestamp || 0;
 
-  if (!forceRefresh && cached && now - ts < 5000) {
+  if (!forceRefresh && cached && now - ts < 2000) {
     return cached;
   }
 
