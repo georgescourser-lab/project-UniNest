@@ -5,6 +5,12 @@ import SiteNav from "@/components/SiteNav";
 import { AuthProvider } from "@/context/AuthContext";
 import LiveDataSync from "@/components/LiveDataSync";
 
+// Ensure the root layout shell is never statically cached by the Next.js
+// full-route cache — every child page that opts into dynamic rendering needs
+// the layout to be treated as dynamic too.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export const metadata: Metadata = {
   title: "UniNest | Student House Hunting",
   description: "Find the perfect student accommodation near your campus. Browse bedsitters, apartments, and houses with UniNest.",

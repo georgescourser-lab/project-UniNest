@@ -360,8 +360,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     try {
-      revalidatePath('/', 'layout');
+      revalidatePath('/');
+      revalidatePath('/search');
       revalidatePath('/sold');
+      revalidatePath('/', 'layout');
     } catch {}
 
     return NextResponse.json({
@@ -407,8 +409,10 @@ export async function DELETE(req: NextRequest) {
 
     const removed = await removeCloudMarketplaceItem(refOrId);
     try {
-      revalidatePath('/', 'layout');
+      revalidatePath('/');
+      revalidatePath('/search');
       revalidatePath('/sold');
+      revalidatePath('/', 'layout');
     } catch {}
     return NextResponse.json({ success: removed });
   } catch (err: any) {

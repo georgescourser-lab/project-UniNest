@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 
 const CLEAN_SLATE_VERSION = "uninest_clean_slate_v4_20261124";
 
 export default function LiveDataSync() {
   const router = useRouter();
+  // Stable ref avoids re-subscribing all event listeners when router identity changes
+  const routerRef = useRef(router);
+  useEffect(() => { routerRef.current = router; });
 
   useEffect(() => {
     // One-time clean slate purge of any legacy cached houses, marketplace items, or placeholders
@@ -33,7 +36,7 @@ export default function LiveDataSync() {
       const now = Date.now();
       if (now - lastRefresh < 1500) return;
       lastRefresh = now;
-      router.refresh();
+      routerRef.current.refresh();
       window.dispatchEvent(new CustomEvent("uninest:live-refresh"));
     };
 
@@ -71,7 +74,7 @@ export default function LiveDataSync() {
       window.removeEventListener("uninest:item-sold", handleLiveChange);
       channel?.close();
     };
-  }, [router]);
+  }, []); // ← empty deps: runs once; router is accessed via stable ref
 
   return null;
 }

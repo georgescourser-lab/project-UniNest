@@ -50,6 +50,10 @@ const nextConfig: NextConfig = {
       bodySizeLimit: '50mb',
     },
     proxyClientMaxBodySize: '50mb',
+    // Prevent Next.js Client Router Cache from serving stale page snapshots
+    // when navigating back/forward between Home, Properties, and Marketplace.
+    // dynamic: 0 → always re-fetch dynamic pages on navigation; static: 180 → cache static pages 3 min
+    staleTimes: { dynamic: 0, static: 180 },
   },
 };
 

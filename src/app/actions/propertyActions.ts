@@ -667,6 +667,8 @@ export async function addProperty(prevState: any, formData: FormData) {
   revalidatePath('/search')
   revalidatePath('/')
   revalidatePath(`/property/${newId}`)
+  revalidatePath('/sold')
+  revalidatePath('/', 'layout')
 
   return { success: true, propertyId: newId }
 }
@@ -722,6 +724,8 @@ export async function deleteProperty(propertyId: number) {
   revalidatePath('/search')
   revalidatePath('/')
   revalidatePath('/sold')
+  revalidatePath(`/property/${propertyId}`)
+  revalidatePath('/', 'layout')
 
   return { success: true }
 }
@@ -875,6 +879,8 @@ export async function markPropertyAsSold(propertyId: number) {
     revalidatePath('/search')
     revalidatePath('/')
     revalidatePath('/sold')
+    revalidatePath(`/property/${propertyId}`)
+    revalidatePath('/', 'layout')
 
     return { success: true }
   } catch (error: any) {

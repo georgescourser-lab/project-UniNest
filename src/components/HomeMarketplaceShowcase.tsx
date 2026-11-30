@@ -8,7 +8,8 @@ const CATEGORIES = ['All', 'Appliances', 'Furniture', 'Academic', 'Kitchen', 'Be
 export default function HomeMarketplaceShowcase() {
   const [activeCategory, setActiveCategory] = useState('All');
   const [selectedItem, setSelectedItem] = useState<MarketplaceItem | null>(null);
-  const [liveItems, setLiveItems] = useState<MarketplaceItem[]>(MARKETPLACE_ITEMS);
+  const [liveItems, setLiveItems] = useState<MarketplaceItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +87,7 @@ export default function HomeMarketplaceShowcase() {
 
       if (!cancelled && fetchedFromServer) {
         setLiveItems(filterOutSold(serverItems));
+        setIsLoading(false);
         return;
       }
 
@@ -105,7 +107,10 @@ export default function HomeMarketplaceShowcase() {
       }
 
       if (!cancelled) {
-        setLiveItems(filterOutSold([...localItems, ...MARKETPLACE_ITEMS]));
+        // Fall back to local + static seeds only when server is unreachable
+        const fallback = filterOutSold([...localItems, ...MARKETPLACE_ITEMS]);
+        setLiveItems(fallback);
+        setIsLoading(false);
       }
     }
 
@@ -171,69 +176,86 @@ export default function HomeMarketplaceShowcase() {
             >
               {cat === 'All' ? 'All Items' : cat === 'Kitchen' ? 'Kitchen & Gas' : cat}
             </button>
-          ))}
+          ))
+          }
+          {!isLoading && filteredItems.length === 0 && (
+            <p className="text-muted" style={{ textAlign: 'center', padding: '2rem', gridColumn: '1 / -1' }}>
+              No items listed in this category yet.
+            </p>
+          )}
         </div>
 
         {/* Marketplace Cards Grid */}
         <div className="marketplace-grid" id="homepage-marketplace-items">
-          {filteredItems.map((item) => (
-            <div key={item.id} className="marketplace-card animate-fade-in-up">
-              <div className="marketplace-img-wrap">
-                <img
-                  src={item.image}
-                  alt={item.title}
-                  loading="lazy"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=600&q=80';
-                  }}
-                />
-                <div className="marketplace-badges-row">
-                  <span className={`condition-badge ${getConditionClass(item.condition)}`}>
-                    {item.condition}
-                  </span>
-                  <span className="campus-pill">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
-                    {item.campus}
-                  </span>
-                </div>
-              </div>
-              <div className="marketplace-card-content">
-                <div className="marketplace-meta-row">
-                  <span className="marketplace-category-tag">{item.category}</span>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 500 }}>
-                    Ref: {item.listingRef}
-                  </span>
-                </div>
-                <h3 className="marketplace-card-title" title={item.title}>{item.title}</h3>
-                
-                <div className="marketplace-price-box">
-                  <span className="marketplace-price">{item.price}</span>
-                  {item.originalPrice && <span className="marketplace-original-price">{item.originalPrice}</span>}
-                  {item.originalPrice && <span className="marketplace-discount-tag">Save</span>}
-                </div>
-
-                <p style={{ fontSize: '0.85rem', color: 'var(--color-gray)', marginBottom: '0.85rem', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                  {item.description}
-                </p>
-
-                <div className="marketplace-card-footer">
-                  <div className="marketplace-seller-info" title="Inspected by UniNest Agent • Safe accompanied handover">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                    <span style={{ color: '#2563eb', fontWeight: 600 }}>Agent Verified ✓</span>
-                  </div>
-                  <div className="marketplace-card-actions">
-                    <button type="button" className="btn-marketplace-quickview" onClick={() => setSelectedItem(item)}>
-                      Details
-                    </button>
-                    <a href={`/marketplace.html?inspect=${item.id}`} className="btn btn-primary" style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', fontWeight: 600, borderRadius: 'var(--border-radius-sm)', textDecoration: 'none' }}>
-                      Book Inspection
-                    </a>
+          {isLoading
+            ? Array.from({ length: 4 }).map((_, i) => (
+                <div key={`skeleton-${i}`} className="marketplace-card" style={{ opacity: 0.5, pointerEvents: 'none' }}>
+                  <div className="marketplace-img-wrap" style={{ background: '#e2e8f0', height: '200px' }} />
+                  <div style={{ padding: '1rem' }}>
+                    <div style={{ background: '#e2e8f0', height: '1rem', borderRadius: '4px', marginBottom: '0.5rem' }} />
+                    <div style={{ background: '#e2e8f0', height: '0.75rem', borderRadius: '4px', width: '60%' }} />
                   </div>
                 </div>
-              </div>
-            </div>
-          ))}
-          {filteredItems.length === 0 && (
+              ))
+            : filteredItems.map((item) => (
+                <div key={item.id} className="marketplace-card animate-fade-in-up">
+                  <div className="marketplace-img-wrap">
+                    <img
+                      src={item.image}
+                      alt={item.title}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=600&q=80';
+                      }}
+                    />
+                    <div className="marketplace-badges-row">
+                      <span className={`condition-badge ${getConditionClass(item.condition)}`}>
+                        {item.condition}
+                      </span>
+                      <span className="campus-pill">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                        {item.campus}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="marketplace-card-content">
+                    <div className="marketplace-meta-row">
+                      <span className="marketplace-category-tag">{item.category}</span>
+                      <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 500 }}>
+                        Ref: {item.listingRef}
+                      </span>
+                    </div>
+                    <h3 className="marketplace-card-title" title={item.title}>{item.title}</h3>
+
+                    <div className="marketplace-price-box">
+                      <span className="marketplace-price">{item.price}</span>
+                      {item.originalPrice && <span className="marketplace-original-price">{item.originalPrice}</span>}
+                      {item.originalPrice && <span className="marketplace-discount-tag">Save</span>}
+                    </div>
+
+                    <p style={{ fontSize: '0.85rem', color: 'var(--color-gray)', marginBottom: '0.85rem', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {item.description}
+                    </p>
+
+                    <div className="marketplace-card-footer">
+                      <div className="marketplace-seller-info" title="Inspected by UniNest Agent • Safe accompanied handover">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                        <span style={{ color: '#2563eb', fontWeight: 600 }}>Agent Verified ✓</span>
+                      </div>
+                      <div className="marketplace-card-actions">
+                        <button type="button" className="btn-marketplace-quickview" onClick={() => setSelectedItem(item)}>
+                          Details
+                        </button>
+                        <a href={`/marketplace.html?inspect=${item.id}`} className="btn btn-primary" style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', fontWeight: 600, borderRadius: 'var(--border-radius-sm)', textDecoration: 'none' }}>
+                          Book Inspection
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))
+          }
+          {!isLoading && filteredItems.length === 0 && (
             <p className="text-muted" style={{ textAlign: 'center', padding: '2rem', gridColumn: '1 / -1' }}>
               No items listed in this category yet.
             </p>
