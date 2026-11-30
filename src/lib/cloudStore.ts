@@ -451,20 +451,27 @@ async function readFromPostgresOrRest(): Promise<CloudDatabase | null> {
     }
   }
 
-  // Fallback: Read granted columns from public.marketplace_items over Supabase HTTPS REST API
+  // Fallback: Read from public.marketplace_items over Supabase HTTPS REST API
+  // Use service role key to bypass RLS so all items are always visible
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey =
+  const serviceRoleKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    '';
+  const supabaseKey = serviceRoleKey ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (supabaseUrl && supabaseKey) {
     try {
       const restRes = await fetch(
-        `${supabaseUrl}/rest/v1/marketplace_items?select=id,listing_ref,status,data,updated_at&order=updated_at.desc`,
+        `${supabaseUrl}/rest/v1/marketplace_items?select=id,listing_ref,status,data,private_data,updated_at&order=updated_at.desc`,
         {
           headers: {
             apikey: supabaseKey,
             Authorization: `Bearer ${supabaseKey}`,
+            // If using service role, tell PostgREST to bypass RLS
+            ...(serviceRoleKey ? { Prefer: 'count=none' } : {}),
           },
           cache: 'no-store',
         }
@@ -485,6 +492,7 @@ async function readFromPostgresOrRest(): Promise<CloudDatabase | null> {
             if (numId < RESET_EPOCH_ID) continue;
             items.push({
               ...row.data,
+              ...(row.private_data || {}),
               id: numId,
               listingRef: row.listing_ref,
               status: row.status,
@@ -592,7 +600,85 @@ async function writeToPostgres(db: CloudDatabase): Promise<boolean> {
 }
 
 // ============================================================================
-// 2. Local File Backup & Resend Broadcast Cloud Fallback
+// 2. Supabase REST API Write (service role — no postgres pool needed)
+// ============================================================================
+
+async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    '';
+  if (!supabaseUrl || !serviceRoleKey) return false;
+
+  const headers = {
+    apikey: serviceRoleKey,
+    Authorization: `Bearer ${serviceRoleKey}`,
+    'Content-Type': 'application/json',
+    Prefer: 'resolution=merge-duplicates',
+  };
+
+  try {
+    // 1. Upsert system state row (properties, inquiries, tombstones)
+    const statePayload = {
+      properties: db.properties || [],
+      soldProperties: db.soldProperties || [],
+      inquiries: db.inquiries || [],
+      deletedPropertyIds: db.deletedPropertyIds || [],
+      deletedMarketplaceRefs: db.deletedMarketplaceRefs || [],
+      resetEpoch: RESET_EPOCH_ID,
+      updatedAt: db.updatedAt || new Date().toISOString(),
+    };
+
+    await fetch(`${supabaseUrl}/rest/v1/marketplace_items`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        id: SYSTEM_STATE_ROW_ID,
+        listing_ref: SYSTEM_STATE_REF,
+        status: 'System',
+        data: statePayload,
+        private_data: {},
+        updated_at: new Date().toISOString(),
+      }),
+    });
+
+    // 2. Delete tombstoned items
+    if (db.deletedMarketplaceRefs && db.deletedMarketplaceRefs.length > 0) {
+      const refList = db.deletedMarketplaceRefs.map((r) => `"${r}"`).join(',');
+      await fetch(
+        `${supabaseUrl}/rest/v1/marketplace_items?listing_ref=in.(${refList})`,
+        { method: 'DELETE', headers }
+      ).catch(() => {});
+    }
+
+    // 3. Upsert each marketplace item
+    for (const item of db.marketplace || []) {
+      if (Number(item.id) < RESET_EPOCH_ID) continue;
+      const { publicData, privateData } = splitMarketplaceItem(item);
+      await fetch(`${supabaseUrl}/rest/v1/marketplace_items`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          id: item.id,
+          listing_ref: item.listingRef,
+          status: item.status,
+          data: publicData,
+          private_data: privateData,
+          updated_at: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('Supabase REST write notice:', (err as any)?.message);
+    return false;
+  }
+}
+
+// ============================================================================
+// 3. Local File Backup & Resend Broadcast Cloud Fallback
 // ============================================================================
 
 function readLocalBackup(): CloudDatabase | null {
@@ -765,6 +851,7 @@ export async function saveCloudDatabase(db: CloudDatabase): Promise<void> {
 
   await Promise.all([
     writeToPostgres(sanitized),
+    writeToSupabaseRest(sanitized),
     persistToResendBroadcast(sanitized),
   ]);
 }

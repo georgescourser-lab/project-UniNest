@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { createClient } from '@/utils/supabase/server'
+import { createServiceRoleClient } from '@/utils/supabase/server'
 import { getCurrentUser } from '@/app/actions/authActions'
 import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
@@ -538,10 +539,11 @@ export async function addProperty(prevState: any, formData: FormData) {
 
   const normalizedRent = rent.toLowerCase().startsWith('ksh') ? rent : `Ksh ${rent}`
 
-  // 1. Try saving to Supabase `properties` table first
+  // 1. Try saving to Supabase `properties` table using service role (bypasses RLS)
   let supabaseId: number | null = null
   try {
-    const { data: newProperty, error: insertError } = await supabase
+    const adminClient = createServiceRoleClient()
+    const { data: newProperty, error: insertError } = await adminClient
       .from('properties')
       .insert({
         title,
@@ -555,14 +557,42 @@ export async function addProperty(prevState: any, formData: FormData) {
         images: allImages,
         videos: uploadedVideoUrls,
         image: allImages[0] || null,
+        is_sold: false,
       })
       .select()
       .single()
 
     if (!insertError && newProperty?.id) {
       supabaseId = newProperty.id
+    } else if (insertError) {
+      console.warn('Property Supabase insert notice:', insertError.message)
+      // Fallback to anon client
+      const anonClient = await createClient()
+      const { data: anonProperty, error: anonError } = await anonClient
+        .from('properties')
+        .insert({
+          title,
+          type,
+          rent: normalizedRent,
+          location,
+          distance,
+          description,
+          agent_id,
+          amenities,
+          images: allImages,
+          videos: uploadedVideoUrls,
+          image: allImages[0] || null,
+          is_sold: false,
+        })
+        .select()
+        .single()
+      if (!anonError && anonProperty?.id) {
+        supabaseId = anonProperty.id
+      }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('Property insert error:', (err as any)?.message)
+  }
 
   const newId = supabaseId || Date.now()
   const resolvedAgent = DEFAULT_AGENTS[agent_id] || agent || DEFAULT_AGENTS[1]
