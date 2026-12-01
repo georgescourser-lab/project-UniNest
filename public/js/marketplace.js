@@ -11,8 +11,8 @@
   const STORAGE_KEY_PENDING_SUBMISSIONS = 'uninest_pending_verification_submissions';
   const STORAGE_KEY_INQUIRIES = 'uninest_agent_inquiries';
   const STORAGE_KEY_DELETED_REFS = 'uninest_deleted_marketplace_refs';
-  const CLEAN_SLATE_VERSION = 'uninest_clean_slate_v4_20261124';
-  const RESET_EPOCH_ID = 1795469500000;
+  const CLEAN_SLATE_VERSION = 'uninest_clean_slate_v5_20261201';
+  const RESET_EPOCH_ID = 1796129900000;
 
   const SEED_SUBMISSION_IDS = new Set([991, 992, 1, 2, 3, 4, 5, 6, 7, 8, 8001, 9001]);
   const SEED_SUBMISSION_REFS = new Set(['UN-VET-7821', 'UN-VET-8430', 'UN-VET-8001', 'UN-MKT-101', 'UN-MKT-102', 'UN-MKT-103', 'UN-MKT-104', 'UN-MKT-105', 'UN-MKT-106', 'UN-MKT-107', 'UN-MKT-108']);
@@ -30,6 +30,8 @@
         localStorage.removeItem(STORAGE_KEY_DELETED_REFS);
         document.cookie = 'uninest_posted_houses_meta=; path=/; max-age=0; SameSite=Lax';
         document.cookie = 'uninest_sold_houses_archive=; path=/; max-age=0; SameSite=Lax';
+        document.cookie = 'uninest_posted_houses_meta_v2=; path=/; max-age=0; SameSite=Lax';
+        document.cookie = 'uninest_sold_houses_archive_v2=; path=/; max-age=0; SameSite=Lax';
         localStorage.setItem('uninest_storage_version', CLEAN_SLATE_VERSION);
       }
 

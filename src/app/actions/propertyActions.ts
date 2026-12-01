@@ -18,8 +18,8 @@ import {
   RESET_EPOCH_ID,
 } from '@/lib/cloudStore'
 
-const SOLD_HOUSES_COOKIE = 'uninest_sold_houses_archive'
-const POSTED_HOUSES_COOKIE = 'uninest_posted_houses_meta'
+const SOLD_HOUSES_COOKIE = 'uninest_sold_houses_archive_v2'
+const POSTED_HOUSES_COOKIE = 'uninest_posted_houses_meta_v2'
 const THIRTY_DAYS = 60 * 60 * 24 * 30
 
 const VERIFIED_AGENT_EMAILS = [
@@ -594,7 +594,10 @@ export async function addProperty(prevState: any, formData: FormData) {
     console.warn('Property insert error:', (err as any)?.message)
   }
 
-  const newId = supabaseId || Date.now()
+  const newId =
+    supabaseId && Number(supabaseId) >= RESET_EPOCH_ID
+      ? Number(supabaseId)
+      : Date.now()
   const resolvedAgent = DEFAULT_AGENTS[agent_id] || agent || DEFAULT_AGENTS[1]
 
   const propertyRecord = {

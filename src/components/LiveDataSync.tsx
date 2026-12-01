@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-
-const CLEAN_SLATE_VERSION = "uninest_clean_slate_v4_20261124";
+import { CLEAN_SLATE_VERSION } from "@/lib/constants";
 
 export default function LiveDataSync() {
   const router = useRouter();
@@ -12,7 +11,7 @@ export default function LiveDataSync() {
   useEffect(() => { routerRef.current = router; });
 
   useEffect(() => {
-    // One-time clean slate purge of any legacy cached houses, marketplace items, or placeholders
+    // One-time clean slate purge of any legacy cached houses, marketplace items, sold items, or inquiries
     try {
       if (localStorage.getItem("uninest_storage_version") !== CLEAN_SLATE_VERSION) {
         const keysToClear = [
@@ -22,11 +21,16 @@ export default function LiveDataSync() {
           "uninest_sold_items",
           "uninest_agent_inquiries",
           "uninest_posted_houses_client",
+          "uninest_deleted_marketplace_refs",
         ];
         keysToClear.forEach((k) => localStorage.removeItem(k));
         document.cookie = "uninest_posted_houses_meta=; path=/; max-age=0; SameSite=Lax";
         document.cookie = "uninest_sold_houses_archive=; path=/; max-age=0; SameSite=Lax";
+        document.cookie = "uninest_posted_houses_meta_v2=; path=/; max-age=0; SameSite=Lax";
+        document.cookie = "uninest_sold_houses_archive_v2=; path=/; max-age=0; SameSite=Lax";
         localStorage.setItem("uninest_storage_version", CLEAN_SLATE_VERSION);
+        routerRef.current.refresh();
+        window.dispatchEvent(new CustomEvent("uninest:live-refresh"));
       }
     } catch {}
 

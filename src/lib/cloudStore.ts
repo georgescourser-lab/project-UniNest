@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { RESET_EPOCH_ID } from './constants';
 
-export const RESET_EPOCH_ID = 1795469500000;
+export { RESET_EPOCH_ID };
 const SYSTEM_STATE_ROW_ID = 1;
 const SYSTEM_STATE_REF = '__UNINEST_CLOUD_STATE__';
 
@@ -207,6 +208,11 @@ function splitMarketplaceItem(item: CloudMarketplaceItem) {
 
 function sanitizeDb(raw: any): CloudDatabase | null {
   if (!raw || typeof raw !== 'object') return null;
+
+  // Discard any snapshot from an older reset epoch (clears old posts, sold items, inquiries, tombstones)
+  if (Number(raw.resetEpoch || 0) < RESET_EPOCH_ID) {
+    return createEmptyDb();
+  }
 
   const deletedPropIds = new Set<number>(
     Array.isArray(raw.deletedPropertyIds)

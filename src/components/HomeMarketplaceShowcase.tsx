@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { MARKETPLACE_ITEMS, MarketplaceItem } from '@/data/marketplaceItems';
+import { RESET_EPOCH_ID } from '@/lib/constants';
 
 const CATEGORIES = ['All', 'Appliances', 'Furniture', 'Academic', 'Kitchen', 'Bedding'];
 
@@ -43,7 +44,7 @@ export default function HomeMarketplaceShowcase() {
     function filterOutSold(items: MarketplaceItem[]): MarketplaceItem[] {
       const soldRefs = getSoldRefs();
       return items.filter((item) => {
-        if (!item || Number(item.id) < 1795469500000) return false;
+        if (!item || Number(item.id) < RESET_EPOCH_ID) return false;
         if ((item as any).status && (item as any).status.toLowerCase() !== 'live') {
           return false;
         }
