@@ -26,4 +26,5 @@ const agents = [
 const marketplaceItems = [];
 
 // Export to window for global access
+// new 
 window.uniData = { properties, agents, marketplaceItems };
