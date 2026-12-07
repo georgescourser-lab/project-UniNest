@@ -517,25 +517,6 @@
         document.cookie = `uninest_auth_next=${encodeURIComponent(nextUrl)}; path=/; max-age=900; SameSite=Lax`;
       } catch (e) {}
 
-      if (window.supabaseClient && window.supabaseClient.auth) {
-        const redirectTo = getValidOAuthRedirectUrl(window.location.origin, nextUrl);
-        const queryParams = {};
-        if (cleanEmail) queryParams.login_hint = cleanEmail;
-        if (selectAccount) queryParams.prompt = 'select_account';
-        const options = { redirectTo, queryParams };
-        const { error } = await window.supabaseClient.auth.signInWithOAuth({
-          provider: 'google',
-          options,
-        });
-        if (error) {
-          setAlert(error.message);
-          if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Continue with Google';
-          }
-        }
-        return;
-      }
       window.location.href = `/login?next=${encodeURIComponent(nextUrl)}`;
     } catch (err) {
       setAlert(err.message || 'Could not start Google Sign-In.');

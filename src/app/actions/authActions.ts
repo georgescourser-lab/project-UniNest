@@ -35,8 +35,10 @@ async function setSessionCookie(user: { id: string; email: string; name?: string
     }
     await ensureUserInSupabase(sessionUser).catch(() => {})
     writeSessionCookies(await cookies(), sessionUser)
+    return true
   } catch (err) {
     console.error('Failed to set session cookie:', err)
+    return false
   }
 }
 
@@ -55,7 +57,7 @@ async function clearSessionCookie() {
 export async function syncUserSession(input: { accessToken?: string | null } & Record<string, unknown>) {
   const verified = await verifySupabaseAccessToken(input?.accessToken)
   if (!verified) return { success: false, error: 'Session could not be verified.' }
-  await setSessionCookie(verified)
+  if (!(await setSessionCookie(verified))) return { success: false, error: 'Session could not be saved.' }
   return { success: true, user: verified }
 }
 
@@ -92,32 +94,6 @@ export async function getCurrentUser() {
   } catch {}
 
   return null
-}
-
-export async function exchangeOAuthCodeOnServer(code: string) {
-  try {
-    const supabase = await createClient()
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code)
-    if (error) {
-      return { error: error.message }
-    }
-    if (data?.user) {
-      const userPayload = {
-        id: data.user.id,
-        email: data.user.email || '',
-        name:
-          data.user.user_metadata?.full_name ||
-          data.user.user_metadata?.name ||
-          data.user.email?.split('@')[0] ||
-          'Student',
-      }
-      await setSessionCookie(userPayload)
-      return { success: true, user: userPayload }
-    }
-    return { error: 'No user returned from OAuth code exchange.' }
-  } catch (err: any) {
-    return { error: err?.message || 'Server OAuth code exchange failed.' }
-  }
 }
 
 export async function logout() {

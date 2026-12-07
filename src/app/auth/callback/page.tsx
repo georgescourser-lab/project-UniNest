@@ -6,11 +6,7 @@ import Link from 'next/link';
 import AuthShell from '@/components/AuthShell';
 import { PinMark } from '@/components/Logo';
 import { createClient } from '@/utils/supabase/client';
-import { exchangeOAuthCodeOnServer } from '@/app/actions/authActions';
 import { getSavedNextDestination, useAuth } from '@/context/AuthContext';
-
-// Capture the URL hash at module load, before Supabase or Strict Mode can strip it.
-const INITIAL_CALLBACK_HASH = typeof window !== 'undefined' ? window.location.hash : '';
 
 function resolveNextDestination(queryNext: string | null): string {
   if (queryNext && queryNext.startsWith('/') && !queryNext.startsWith('//')) return queryNext;
@@ -31,7 +27,7 @@ function friendlyError(raw: string): string {
 
 function AuthCallbackContent() {
   const searchParams = useSearchParams();
-  const { completeSignIn, setSessionUser } = useAuth();
+  const { completeSignIn } = useAuth();
   const handledRef = useRef(false);
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
@@ -55,54 +51,31 @@ function AuthCallbackContent() {
 
     (async () => {
       try {
-        const hash = window.location.hash || INITIAL_CALLBACK_HASH;
-        const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const oauthError =
           searchParams.get('error_description') || searchParams.get('error') ||
           hashParams.get('error_description') || hashParams.get('error');
         if (oauthError) return fail(oauthError);
 
-        // 1. PKCE code: exchanged on the server, which issues the signed session.
+        // PKCE: swap the code for a cookie session, then have the server verify it.
         const code = searchParams.get('code');
-        if (code) {
-          const serverRes = await exchangeOAuthCodeOnServer(code).catch((e) => ({ error: e?.message as string }));
-          if ('success' in serverRes && serverRes.success && serverRes.user) {
-            const u = serverRes.user;
-            setSessionUser({ id: u.id, email: u.email, name: u.name, user_metadata: { full_name: u.name, display_name: u.name } });
-            return succeed(u.name || u.email);
-          }
-          // The verifier may live in browser storage instead (older sign-in started on this tab).
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (!error && data?.session?.access_token) {
-            const u = await completeSignIn(data.session.access_token);
-            if (u) return succeed(u.name || u.email);
-          }
-          return fail(('error' in serverRes && serverRes.error) || error?.message || 'Sign-in could not be completed.');
-        }
-
-        // 2. Implicit flow: #access_token=… (verified by the server before a session is issued)
-        const accessToken = hashParams.get('access_token');
+        const { data, error } = code
+          ? await supabase.auth.exchangeCodeForSession(code)
+          : await supabase.auth.getSession();
+        const accessToken = data?.session?.access_token;
         if (accessToken) {
-          const refreshToken = hashParams.get('refresh_token');
-          if (refreshToken) await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }).catch(() => {});
           const u = await completeSignIn(accessToken);
           if (u) return succeed(u.name || u.email);
           return fail('Your Google sign-in could not be verified. Please try again.');
         }
-
-        // 3. A Supabase session already exists in this browser
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.access_token) {
-          const u = await completeSignIn(sessionData.session.access_token);
-          if (u) return succeed(u.name || u.email);
-        }
+        if (error) return fail(error.message);
 
         fail('No sign-in details were found. Please start the sign-in again.');
       } catch (err: any) {
         fail(err?.message || 'Authentication failed. Please sign in again.');
       }
     })();
-  }, [searchParams, completeSignIn, setSessionUser]);
+  }, [searchParams, completeSignIn]);
 
   return (
     <div className="auth-card" style={{ textAlign: 'center' }} aria-live="polite">

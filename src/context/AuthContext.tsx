@@ -114,18 +114,25 @@ export function AuthProvider({
   const [user, setUser] = useState<AuthUser | null>(initialUser)
   const [isLoading, setIsLoading] = useState(!initialUser)
   const router = useRouter()
-  const syncingRef = useRef<string | null>(null)
+  const syncingRef = useRef<{ token: string; result: Promise<AuthUser | null> } | null>(null)
 
-  const completeSignIn = useCallback(async (accessToken: string) => {
-    if (!accessToken || syncingRef.current === accessToken) return null
-    syncingRef.current = accessToken
-    const res = await syncUserSession({ accessToken }).catch(() => null)
-    if (res?.success && res.user) {
-      const next = toAuthUser(res.user)
-      setUser(next)
-      return next
-    }
-    return null
+  const completeSignIn = useCallback((accessToken: string) => {
+    if (!accessToken) return Promise.resolve(null)
+    // The callback page and the auth listener can ask for the same token at once: share one result.
+    if (syncingRef.current?.token === accessToken) return syncingRef.current.result
+    const result = syncUserSession({ accessToken })
+      .catch(() => null)
+      .then((res) => {
+        if (!res?.success || !res.user) {
+          syncingRef.current = null
+          return null
+        }
+        const next = toAuthUser(res.user)
+        setUser(next)
+        return next
+      })
+    syncingRef.current = { token: accessToken, result }
+    return result
   }, [])
 
   const setSessionUser = useCallback((u: AuthUser | null) => setUser(u), [])
@@ -145,8 +152,7 @@ export function AuthProvider({
     // Production OAuth returns to the site root: forward ?code / errors to the callback page.
     if (!window.location.pathname.startsWith('/auth/callback')) {
       const params = new URLSearchParams(window.location.search)
-      const hasHashToken = window.location.hash.includes('access_token')
-      if (params.get('code') || params.get('error') || params.get('error_description') || hasHashToken) {
+      if (params.get('code') || params.get('error') || params.get('error_description')) {
         const next = getSavedNextDestination('/search')
         window.location.replace(`/auth/callback${window.location.search ? window.location.search + '&' : '?'}next=${encodeURIComponent(next)}${window.location.hash}`)
         return
@@ -205,6 +211,7 @@ export function AuthProvider({
   )
 
   const logout = useCallback(async () => {
+    syncingRef.current = null
     try {
       await createClient().auth.signOut()
     } catch {}

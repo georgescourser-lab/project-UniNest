@@ -1,7 +1,10 @@
-import { createClient as createSupabaseClient, SupabaseClient } from '@supabase/supabase-js'
+import { createBrowserClient } from '@supabase/ssr'
 
-let browserClient: SupabaseClient | null = null
-
+/**
+ * Browser Supabase client. Uses the PKCE flow and keeps the session in cookies, so the
+ * server client and the proxy read the same session. /auth/callback exchanges the code
+ * itself, so automatic URL detection is off.
+ */
 export function createClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -10,28 +13,5 @@ export function createClient() {
     throw new Error('Missing Supabase client env vars. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY).')
   }
 
-  if (typeof window === 'undefined') {
-    return createSupabaseClient(supabaseUrl, supabaseKey, {
-      auth: {
-        flowType: 'implicit',
-        detectSessionInUrl: false,
-        persistSession: false,
-        autoRefreshToken: false,
-      }
-    })
-  }
-
-  if (!browserClient) {
-    browserClient = createSupabaseClient(supabaseUrl, supabaseKey, {
-      auth: {
-        flowType: 'implicit',
-        detectSessionInUrl: true,
-        persistSession: true,
-        autoRefreshToken: true,
-        storage: window.localStorage,
-      }
-    })
-  }
-
-  return browserClient
+  return createBrowserClient(supabaseUrl, supabaseKey, { auth: { detectSessionInUrl: false } })
 }
