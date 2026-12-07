@@ -76,6 +76,15 @@
 
   let serverMarketplaceItems = [];
   let isFetchingServerItems = false;
+  // Protects newly posted/approved items from being temporarily erased by concurrent stale polls
+  const recentlyLiveItems = new Map();
+
+  function rememberRecentlyLiveItem(item) {
+    if (!item) return;
+    const key = String(item.listingRef || item.id || '');
+    if (!key) return;
+    recentlyLiveItems.set(key, { item: item, savedAt: Date.now() });
+  }
 
   // =========================================================================
   // Live Broadcast Channel — instantly pushes changes to all open tabs/windows
@@ -142,6 +151,27 @@
           const deletedRefs = getDeletedRefsSet();
           const seen = new Set();
           const merged = [];
+          const nowTs = Date.now();
+
+          // Keep any optimistically posted/approved live items for 15s unless deleted/sold
+          recentlyLiveItems.forEach(function(entry, key) {
+            if (nowTs - entry.savedAt > 15000) {
+              recentlyLiveItems.delete(key);
+              return;
+            }
+            const item = entry.item;
+            if (!item || Number(item.id) < RESET_EPOCH_ID) return;
+            if (deletedRefs.has(String(item.id)) || (item.listingRef && deletedRefs.has(String(item.listingRef)))) {
+              recentlyLiveItems.delete(key);
+              return;
+            }
+            const refKey = String(item.listingRef || item.id);
+            if (!seen.has(refKey)) {
+              seen.add(refKey);
+              merged.push(item);
+            }
+          });
+
           for (const item of data.items) {
             if (!item || Number(item.id) < RESET_EPOCH_ID) continue;
             if (item.status && item.status.toLowerCase() !== 'live') continue;
@@ -972,6 +1002,7 @@
         const isLiveNow = savedItem.status === 'Live';
 
         if (isLiveNow) {
+          rememberRecentlyLiveItem(savedItem);
           serverMarketplaceItems = [
             savedItem,
             ...(serverMarketplaceItems || []).filter(i => i.listingRef !== savedItem.listingRef && i.id != savedItem.id)
@@ -1453,6 +1484,7 @@
   let currentAgentTab = 'vetting'; // 'vetting' | 'inquiries' | 'listings'
 
   function openAgentPortal() {
+    clearAgentPortalUrlParams();
     if (!window.UniAuth) {
       alert('Authentication initializing. Please try again.');
       return;
@@ -1478,7 +1510,26 @@
     _doOpenAgentPortal(agent);
   }
 
+  function clearAgentPortalUrlParams() {
+    try {
+      const url = new URL(window.location.href);
+      let changed = false;
+      if (url.searchParams.get('portal') === 'agent') {
+        url.searchParams.delete('portal');
+        changed = true;
+      }
+      if (url.hash === '#agent-portal') {
+        url.hash = '';
+        changed = true;
+      }
+      if (changed && window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch (e) {}
+  }
+
   function showAgentAccessDeniedModal(userEmail) {
+    clearAgentPortalUrlParams();
     const modal = document.getElementById('agent-access-denied-modal');
     const emailSpan = document.getElementById('denied-user-email');
     if (emailSpan) emailSpan.textContent = userEmail || 'your email';
@@ -1491,6 +1542,7 @@
   }
 
   function closeAgentAccessDeniedModal() {
+    clearAgentPortalUrlParams();
     const modal = document.getElementById('agent-access-denied-modal');
     if (modal) {
       modal.classList.remove('open');
@@ -1556,6 +1608,7 @@
   }
 
   function closeAgentPortal() {
+    clearAgentPortalUrlParams();
     const modal = document.getElementById('agent-portal-modal');
     if (modal) {
       modal.classList.remove('open');
@@ -2028,6 +2081,7 @@
       };
 
       // Add to in-memory serverMarketplaceItems and approved public localStorage
+      rememberRecentlyLiveItem(publicItem);
       serverMarketplaceItems = [
         publicItem,
         ...(serverMarketplaceItems || []).filter(i => i.listingRef !== item.listingRef && i.id != item.id)

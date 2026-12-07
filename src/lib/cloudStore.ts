@@ -459,7 +459,7 @@ async function readFromPostgresOrRest(): Promise<CloudDatabase | null> {
 
   // Fallback: Read from public.marketplace_items over Supabase HTTPS REST API
   // Use service role key to bypass RLS so all items are always visible
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const serviceRoleKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY ||
@@ -610,7 +610,7 @@ async function writeToPostgres(db: CloudDatabase): Promise<boolean> {
 // ============================================================================
 
 async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const serviceRoleKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY ||
@@ -625,6 +625,8 @@ async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
   };
 
   try {
+    let anyWriteOk = false;
+
     // 1. Upsert system state row (properties, inquiries, tombstones)
     const statePayload = {
       properties: db.properties || [],
@@ -636,7 +638,7 @@ async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
       updatedAt: db.updatedAt || new Date().toISOString(),
     };
 
-    await fetch(`${supabaseUrl}/rest/v1/marketplace_items`, {
+    const stateRes = await fetch(`${supabaseUrl}/rest/v1/marketplace_items?on_conflict=listing_ref`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -648,6 +650,13 @@ async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
         updated_at: new Date().toISOString(),
       }),
     });
+
+    if (stateRes.ok) {
+      anyWriteOk = true;
+    } else {
+      const errTxt = await stateRes.text().catch(() => '');
+      console.error('[cloudStore] Supabase REST system state upsert failed:', stateRes.status, errTxt);
+    }
 
     // 2. Delete tombstoned items
     if (db.deletedMarketplaceRefs && db.deletedMarketplaceRefs.length > 0) {
@@ -662,7 +671,7 @@ async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
     for (const item of db.marketplace || []) {
       if (Number(item.id) < RESET_EPOCH_ID) continue;
       const { publicData, privateData } = splitMarketplaceItem(item);
-      await fetch(`${supabaseUrl}/rest/v1/marketplace_items`, {
+      const itemRes = await fetch(`${supabaseUrl}/rest/v1/marketplace_items?on_conflict=listing_ref`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -673,10 +682,17 @@ async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
           private_data: privateData,
           updated_at: new Date().toISOString(),
         }),
-      }).catch(() => {});
+      }).catch(() => null);
+
+      if (itemRes && itemRes.ok) {
+        anyWriteOk = true;
+      } else if (itemRes) {
+        const errTxt = await itemRes.text().catch(() => '');
+        console.error('[cloudStore] Supabase REST item upsert failed:', item.listingRef, itemRes.status, errTxt);
+      }
     }
 
-    return true;
+    return anyWriteOk;
   } catch (err) {
     console.warn('Supabase REST write notice:', (err as any)?.message);
     return false;
@@ -855,11 +871,18 @@ export async function saveCloudDatabase(db: CloudDatabase): Promise<void> {
   globalThis.__uninestLiveCloudDbTimestamp = Date.now();
   writeLocalBackup(sanitized);
 
-  await Promise.all([
+  const [pgOk, restOk, resendOk] = await Promise.all([
     writeToPostgres(sanitized),
     writeToSupabaseRest(sanitized),
     persistToResendBroadcast(sanitized),
   ]);
+
+  if (!pgOk && !restOk && !resendOk) {
+    console.error('[cloudStore] All remote cloud persistence backends failed! Verify DATABASE_URL, SUPABASE_SERVICE_ROLE_KEY, or RESEND_API_KEY.');
+    if (process.env.VERCEL === '1') {
+      throw new Error('Could not persist listing to cloud storage. Check server environment variables (SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL, RESEND_API_KEY).');
+    }
+  }
 }
 
 // ============================================================================

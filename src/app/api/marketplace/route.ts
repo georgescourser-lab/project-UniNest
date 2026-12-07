@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
       isVerifiedAgentCaller = VERIFIED_AGENT_EMAILS.includes(callerEmail);
     }
 
-    const db = await getCloudDatabase();
+    const db = await getCloudDatabase(true);
     const cloudItems = db.marketplace || [];
 
     // Combine static catalog items with cloud items (avoiding duplicates)

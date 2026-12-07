@@ -214,7 +214,7 @@ export async function getAllProperties(filters?: {
   let cloudProperties: any[] = []
   const deletedOrSoldIds = new Set<number>()
   try {
-    const db = await getCloudDatabase()
+    const db = await getCloudDatabase(true)
     ;(db.deletedPropertyIds || []).forEach((id) => deletedOrSoldIds.add(Number(id)))
     for (const p of db.properties || []) {
       if (p.is_sold) {
@@ -338,7 +338,7 @@ export async function getPropertyById(propertyId: number) {
   if (!propertyId || Number(propertyId) < RESET_EPOCH_ID) return null
   const deletedIds = new Set<number>()
   try {
-    const db = await getCloudDatabase()
+    const db = await getCloudDatabase(true)
     ;(db.deletedPropertyIds || []).forEach((id) => deletedIds.add(Number(id)))
     if (deletedIds.has(Number(propertyId))) return null
     const foundCloud = (db.properties || []).find(
@@ -540,12 +540,14 @@ export async function addProperty(prevState: any, formData: FormData) {
   const normalizedRent = rent.toLowerCase().startsWith('ksh') ? rent : `Ksh ${rent}`
 
   // 1. Try saving to Supabase `properties` table using service role (bypasses RLS)
+  const generatedId = Date.now()
   let supabaseId: number | null = null
   try {
     const adminClient = createServiceRoleClient()
     const { data: newProperty, error: insertError } = await adminClient
       .from('properties')
       .insert({
+        id: generatedId,
         title,
         type,
         rent: normalizedRent,
@@ -571,6 +573,7 @@ export async function addProperty(prevState: any, formData: FormData) {
       const { data: anonProperty, error: anonError } = await anonClient
         .from('properties')
         .insert({
+          id: generatedId,
           title,
           type,
           rent: normalizedRent,
@@ -597,7 +600,7 @@ export async function addProperty(prevState: any, formData: FormData) {
   const newId =
     supabaseId && Number(supabaseId) >= RESET_EPOCH_ID
       ? Number(supabaseId)
-      : Date.now()
+      : generatedId
   const resolvedAgent = DEFAULT_AGENTS[agent_id] || agent || DEFAULT_AGENTS[1]
 
   const propertyRecord = {
@@ -735,7 +738,7 @@ export async function deleteProperty(propertyId: number) {
 
 export async function getSoldPropertiesArchive() {
   try {
-    const db = await getCloudDatabase()
+    const db = await getCloudDatabase(true)
     const rawSoldList = [
       ...(Array.isArray(db.soldProperties) ? db.soldProperties : []),
       ...(Array.isArray(db.properties) ? db.properties.filter((p) => p.is_sold) : []),
