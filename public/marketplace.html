@@ -17,81 +17,97 @@
   <link rel="apple-touch-icon" href="images/icon.png">
   <link rel="canonical" href="https://uninest.co.ke/marketplace.html">
 
+
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=Geist:wght@100..900&family=Geist+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/uninest-mk-vars.css">
+  <link rel="stylesheet" href="css/uninest-2026.css">
+  <link rel="stylesheet" href="css/uninest-mk.css">
+  <meta name="theme-color" content="#faf7f0">
 </head>
 <body class="page-marketplace">
+  <a href="#marketplace-grid" class="skip-link">Skip to listings</a>
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <div class="cursor" aria-hidden="true"></div>
 
   <!-- Navbar -->
-  <nav class="navbar scrolled">
+  <nav class="navbar" aria-label="Main">
     <div class="container nav-container">
-      <a href="/" class="logo">
-        <img src="images/logo.jpg" alt="UniNest Logo" style="height: 2rem; width: auto;" />
-        UniNest
+      <a href="/" class="logo" aria-label="UniNest home">
+        <svg class="logo-mark" viewBox="0 0 48 60" fill="none" aria-hidden="true">
+          <g class="pin">
+            <path d="M24 59C24 59 3 36.5 3 23.5C3 11.6 12.4 2.5 24 2.5S45 11.6 45 23.5C45 36.5 24 59 24 59Z" fill="oklch(0.55 0.215 262)"/>
+            <path d="M11 25.5L24 13.5L37 25.5" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="21" y="20.5" width="2.6" height="2.6" fill="#fff"/><rect x="24.4" y="20.5" width="2.6" height="2.6" fill="#fff"/>
+            <rect x="21" y="23.9" width="2.6" height="2.6" fill="#fff"/><rect x="24.4" y="23.9" width="2.6" height="2.6" fill="#fff"/>
+            <path d="M4.5 28.5C10 35.5 18 37 24 37S38 35.5 43.5 28.5C40 34 33 39.5 24 39.5S8 34 4.5 28.5Z" fill="oklch(0.72 0.185 50)"/>
+            <path d="M5 29C12 33 18 34.2 24 34.2S36 33 43 29" stroke="oklch(0.72 0.185 50)" stroke-width="4" stroke-linecap="round"/>
+          </g>
+          <path class="river" d="M20 38.5C25 41 19 45 22 48.5S26.5 52 24.5 56" stroke="oklch(0.82 0.09 230)" stroke-width="2.6" stroke-linecap="round"/>
+        </svg>
+        <span><span class="logo-uni">Uni</span><span class="logo-nest">Nest</span></span>
       </a>
       <button class="mobile-menu-btn" type="button" aria-label="Toggle menu" aria-controls="marketplace-navigation" aria-expanded="false">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="3" y1="12" x2="21" y2="12"></line>
-          <line x1="3" y1="6" x2="21" y2="6"></line>
-          <line x1="3" y1="18" x2="21" y2="18"></line>
-        </svg>
+        <span class="bar"></span><span class="bar"></span>
       </button>
-      <div id="marketplace-navigation" class="nav-links">
-        <a href="/">Home</a>
-        <a href="/search">Properties</a>
-        <a href="/agents">Agents</a>
-        <a href="/marketplace.html" class="active">Marketplace</a>
-        <a href="/sold">Sold</a>
-      </div>
-      <div class="nav-actions">
-        <!-- Injected dynamically by auth.js -->
-        <button type="button" class="btn btn-secondary" onclick="UniMarketplace.openStatusTrackerModal()" style="font-size: 0.85rem; padding: 0.45rem 0.85rem; margin-right: 0.35rem;">Track Deal</button>
-        <button type="button" class="btn btn-secondary" onclick="UniMarketplace.openPostModal()" style="margin-right: 0.35rem; font-size: 0.85rem; padding: 0.45rem 0.85rem;">+ List Item</button>
-        <button type="button" class="btn btn-primary" onclick="UniMarketplace.openAgentPortal()" style="font-size: 0.85rem; padding: 0.45rem 0.85rem;">Agent Portal</button>
+      <div id="marketplace-navigation" class="nav-menu">
+        <div class="nav-links">
+          <a href="/">Home</a>
+          <a href="/search">Properties</a>
+          <a href="/agents">Agents</a>
+          <a href="/marketplace.html" class="active" aria-current="page">Marketplace</a>
+          <a href="/sold">Sold</a>
+        </div>
+        <div class="nav-actions">
+          <!-- Injected dynamically by auth.js -->
+          <button type="button" class="nav-chip" onclick="UniMarketplace.openStatusTrackerModal()">Track deal</button>
+          <button type="button" class="nav-chip" onclick="UniMarketplace.openPostModal()">+ List item</button>
+          <button type="button" class="btn-nav-solid" onclick="UniMarketplace.openAgentPortal()">Agent portal</button>
+        </div>
       </div>
     </div>
   </nav>
 
   <!-- Marketplace Header / Hero Section -->
-  <header style="background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); padding-top: 130px; padding-bottom: 2.5rem; border-bottom: 1px solid #cbd5e1;">
+  <header class="mk-hero">
+    <canvas class="topo-canvas" aria-hidden="true"></canvas>
     <div class="container">
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1.5rem; margin-bottom: 2rem;">
+      <div class="mk-hero-grid">
         <div>
-          <div style="display: inline-flex; align-items: center; gap: 0.5rem; background: #e0f2fe; color: #0284c7; padding: 0.35rem 0.85rem; border-radius: 9999px; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.75rem;">
-            <span>🛡️</span> 100% Agent-Supervised • Zero Direct Buyer-to-Seller Risk
-          </div>
-          <h1 style="font-size: 2.3rem; font-weight: 700; color: var(--color-dark); margin-bottom: 0.5rem; line-height: 1.2;">
-            Student Second-Hand Marketplace
+          <span class="eyebrow">100% agent-supervised · zero direct buyer-to-seller risk</span>
+          <h1 class="display mk-title">
+            <span class="split-line" style="--i:0"><span>The campus</span></span>
+            <span class="split-line" style="--i:1"><span><span class="serif-it accent">swap</span> shop.</span></span>
           </h1>
-          <p style="color: var(--color-gray); font-size: 1.05rem; max-width: 680px;">
-            Buy pre-loved mini fridges, study tables, gas cylinders, and books near Kenyan campuses. All inspections and handovers are coordinated and verified by authorized UniNest campus agents.
-          </p>
         </div>
-        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-          <button type="button" class="btn btn-secondary" onclick="UniMarketplace.openStatusTrackerModal()" style="padding: 0.75rem 1.25rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.5rem;">
-            🔍 Check Inquiry Status
-          </button>
-          <button type="button" class="btn btn-primary" onclick="UniMarketplace.openPostModal()" style="padding: 0.75rem 1.5rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            List an Item via Agent
-          </button>
+        <div class="mk-hero-side" data-reveal>
+          <p class="lead">Pre-loved mini fridges, study tables, gas cylinders and books near Kenyan campuses. Every inspection and handover is coordinated by an authorized UniNest agent.</p>
+          <div class="row" style="margin-top:1.5rem">
+            <button type="button" class="btn btn-accent" onclick="UniMarketplace.openPostModal()" data-magnetic>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              List an item via agent
+            </button>
+            <button type="button" class="btn btn-secondary" onclick="UniMarketplace.openStatusTrackerModal()">
+              Check inquiry status
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- Filters & Search Controls -->
-      <div class="marketplace-filter-section">
+      <div class="marketplace-filter-section" role="search">
         <div class="marketplace-search-row">
           <div class="marketplace-search-input-wrap">
-            <svg class="marketplace-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <input type="text" id="market-search">
+            <svg class="marketplace-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+            <input type="text" id="market-search" placeholder="Search fridges, desks, books…" aria-label="Search marketplace">
           </div>
           <div class="marketplace-select-wrap">
-            <select id="market-campus">
-              <option value="All">All Campuses</option>
+            <select id="market-campus" aria-label="Campus">
+              <option value="All">All campuses</option>
               <option value="UoN">University of Nairobi (UoN)</option>
               <option value="KU">Kenyatta University (KU)</option>
               <option value="JKUAT">JKUAT Main Campus</option>
@@ -104,49 +120,47 @@
             </select>
           </div>
           <div class="marketplace-select-wrap">
-            <select id="market-condition">
-              <option value="All">Any Condition</option>
-              <option value="Like New">Like New / Mint</option>
-              <option value="Gently Used">Gently Used</option>
-              <option value="Good Condition">Good Condition</option>
+            <select id="market-condition" aria-label="Condition">
+              <option value="All">Any condition</option>
+              <option value="Like New">Like new / mint</option>
+              <option value="Gently Used">Gently used</option>
+              <option value="Good Condition">Good condition</option>
             </select>
           </div>
           <div class="marketplace-select-wrap">
-            <select id="market-sort">
-              <option value="featured">Featured First</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="price-desc">Price: High to Low</option>
-              <option value="newest">Newest First</option>
+            <select id="market-sort" aria-label="Sort">
+              <option value="featured">Featured first</option>
+              <option value="price-asc">Price: low to high</option>
+              <option value="price-desc">Price: high to low</option>
+              <option value="newest">Newest first</option>
             </select>
           </div>
         </div>
 
         <!-- Category Pills -->
         <div class="marketplace-category-pills" id="market-category-pills">
-          <button type="button" class="marketplace-pill active" data-category="All">All Items</button>
+          <button type="button" class="marketplace-pill active" data-category="All">All items</button>
           <button type="button" class="marketplace-pill" data-category="Appliances">Appliances</button>
           <button type="button" class="marketplace-pill" data-category="Furniture">Furniture</button>
-          <button type="button" class="marketplace-pill" data-category="Academic">Academic & Tech</button>
-          <button type="button" class="marketplace-pill" data-category="Kitchen">Kitchen & Gas</button>
-          <button type="button" class="marketplace-pill" data-category="Bedding">Bedding & Mattresses</button>
+          <button type="button" class="marketplace-pill" data-category="Academic">Academic &amp; tech</button>
+          <button type="button" class="marketplace-pill" data-category="Kitchen">Kitchen &amp; gas</button>
+          <button type="button" class="marketplace-pill" data-category="Bedding">Bedding &amp; mattresses</button>
         </div>
       </div>
     </div>
   </header>
 
   <!-- Main Marketplace Listings Section -->
-  <main style="padding: 3rem 0; min-height: 50vh;">
+  <main class="mk-main">
     <div class="container">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 0.5rem;">
-        <span id="market-count" style="font-weight: 600; color: var(--color-dark); font-size: 1rem;">Loading verified items...</span>
-        <div style="display: flex; gap: 1rem; align-items: center;">
-          <span style="font-size: 0.85rem; color: #64748b; display: inline-flex; align-items: center; gap: 0.35rem;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+      <div class="mk-count-row">
+        <span id="market-count" class="mk-count">Loading verified items...</span>
+        <div class="row" style="gap:1.25rem">
+          <span class="mk-protected">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
             Contact details protected
           </span>
-          <button type="button" onclick="UniMarketplace.resetFilters()" style="background: none; border: none; color: var(--color-primary); font-size: 0.9rem; font-weight: 500; cursor: pointer; text-decoration: underline;">
-            Reset filters
-          </button>
+          <button type="button" class="text-btn" onclick="UniMarketplace.resetFilters()">Reset filters</button>
         </div>
       </div>
 
@@ -156,37 +170,41 @@
       </div>
 
       <!-- Agent-Controlled Safety Guarantee Section -->
-      <div style="margin-top: 4.5rem; background: #ffffff; border: 1px solid #e2e8f0; border-radius: var(--border-radius); padding: 2.5rem 2rem; box-shadow: var(--shadow-sm);">
-        <h3 style="font-size: 1.4rem; color: var(--color-dark); margin-bottom: 0.5rem; text-align: center;">How Agent-Controlled Student Trading Works</h3>
-        <p style="color: var(--color-gray); text-align: center; max-width: 650px; margin: 0 auto 2rem; font-size: 0.95rem;">
-          To prevent student fraud, unsolicited spam, and hostel security risks, all communications and inspections are mediated by verified UniNest agents.
-        </p>
-        
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem;">
-          <div style="background: #f8fafc; padding: 1.5rem; border-radius: var(--border-radius-sm); border-left: 4px solid var(--color-primary);">
-            <h4 style="color: var(--color-dark); margin-bottom: 0.5rem; font-size: 1.05rem;">🔒 Complete Contact Privacy</h4>
-            <p style="color: var(--color-gray); font-size: 0.88rem; line-height: 1.5;">Neither party's phone number, email address, or private hostel room number is ever displayed publicly or shared with prospective buyers.</p>
-          </div>
-          <div style="background: #f8fafc; padding: 1.5rem; border-radius: var(--border-radius-sm); border-left: 4px solid #10b981;">
-            <h4 style="color: var(--color-dark); margin-bottom: 0.5rem; font-size: 1.05rem;">🤝 Accompanied Handover</h4>
-            <p style="color: var(--color-gray); font-size: 0.88rem; line-height: 1.5;">When you request an inspection, an authorized agent schedules and attends the appointment at secure campus hubs (e.g. Campus Gates or Security centers).</p>
-          </div>
-          <div style="background: #f8fafc; padding: 1.5rem; border-radius: var(--border-radius-sm); border-left: 4px solid #f59e0b;">
-            <h4 style="color: var(--color-dark); margin-bottom: 0.5rem; font-size: 1.05rem;">📋 Track Deal Updates</h4>
-            <p style="color: var(--color-gray); font-size: 0.88rem; line-height: 1.5;">Every inquiry receives a unique reference code (e.g. <code>UN-INQ-48210</code>). You receive real-time status updates directly from your agent without third-party harassment.</p>
-          </div>
+      <section class="mk-how">
+        <div class="mk-how-head">
+          <span class="eyebrow">How agent-controlled trading works</span>
+          <h2 class="h1" style="margin-top:1rem">Safer than a <span class="serif-it accent">WhatsApp</span> group.</h2>
+          <p class="lead" style="margin-top:1rem">To prevent fraud, spam and hostel security risks, every conversation and inspection is mediated by a verified UniNest agent.</p>
         </div>
-      </div>
+        <div class="mk-how-grid">
+          <article class="mk-how-card" data-reveal style="--d:0">
+            <span class="n">01</span>
+            <h3>Complete contact privacy</h3>
+            <p>Neither party's phone number, email or hostel room number is ever displayed publicly or shared with prospective buyers.</p>
+          </article>
+          <article class="mk-how-card" data-reveal style="--d:100">
+            <span class="n">02</span>
+            <h3>Accompanied handover</h3>
+            <p>When you request an inspection, an authorized agent schedules and attends the appointment at a secure campus hub.</p>
+          </article>
+          <article class="mk-how-card" data-reveal style="--d:200">
+            <span class="n">03</span>
+            <h3>Track deal updates</h3>
+            <p>Every inquiry gets a unique reference code (e.g. <code>UN-INQ-48210</code>) with real-time status updates from your agent.</p>
+          </article>
+        </div>
+      </section>
 
       <!-- Banner CTA -->
-      <div class="marketplace-banner-cta">
-        <div style="max-width: 550px;">
-          <h3 style="font-size: 1.8rem; margin-bottom: 0.75rem; font-weight: 700;">Selling Dorm Items Before Graduation?</h3>
-          <p style="color: #cbd5e1; font-size: 1rem; line-height: 1.6;">Your contact details are protected. Our campus agent vets buyers, arranges accompanied inspections, and oversees payment security.</p>
+      <div class="cta-band" data-reveal="scale">
+        <div style="position:relative">
+          <span class="eyebrow no-pin" style="color:var(--night)">Graduating soon?</span>
+          <h3 class="h1" style="margin-top:1rem">Sell your dorm stuff before you go.</h3>
+          <p style="margin-top:1rem;max-width:44ch;font-size:var(--step-1);line-height:1.4">Your contact details stay protected. A campus agent vets buyers, arranges inspections and oversees payment security.</p>
         </div>
-        <button type="button" class="btn btn-primary" onclick="UniMarketplace.openPostModal()" style="background: #ffffff; color: #0f172a; padding: 0.9rem 1.8rem; font-weight: 700; border: none; box-shadow: var(--shadow-md);">
-          + Submit Item to Campus Agent
-        </button>
+        <div class="actions">
+          <button type="button" class="btn btn-ink btn-lg" onclick="UniMarketplace.openPostModal()" data-magnetic>+ Submit item to campus agent</button>
+        </div>
       </div>
     </div>
   </main>
@@ -632,13 +650,11 @@
   <!-- Footer -->
   <footer class="footer">
     <div class="container">
-      <div class="footer-grid">
+      <div class="footer-top">
         <div class="footer-brand">
-          <a href="/" class="logo">
-            <img src="images/logo.jpg" alt="UniNest Logo" style="height: 2rem; width: auto; margin-right: 0.5rem;" />
-            UniNest
-          </a>
-          <p>Making student housing and campus living simple, safe, and stress-free across Kenya.</p>
+          <a href="/" class="logo"><span><span class="logo-uni">Uni</span><span class="logo-nest">Nest</span></span></a>
+          <p>Making student housing and campus living simple, safe, and stress-free across Kenya. Every viewing accompanied, every deal tracked.</p>
+          <div style="margin-top:1.75rem"><a href="/search" class="btn btn-accent" data-magnetic>Find a house ↗</a></div>
         </div>
         <div>
           <h4>Explore</h4>
@@ -646,48 +662,45 @@
             <li><a href="/search">All Properties</a></li>
             <li><a href="/agents">Verified Agents</a></li>
             <li><a href="/marketplace.html">Student Marketplace</a></li>
-            <li><a href="/marketplace.html#sell">Sell Dorm Items</a></li>
-            <li><a href="https://www.tiktok.com/@uninest.ke" target="_blank" rel="noopener noreferrer">TikTok Video Tours <span class="footer-social-badge">WATCH</span></a></li>
-            <li><a href="https://www.instagram.com/uninest.ke?psln=MWNuZTA1Zm5wY21jZg==" target="_blank" rel="noopener noreferrer">Instagram Reels <span class="footer-social-badge">VIEW</span></a></li>
+            <li><a href="/sold">Sold Houses &amp; Items</a></li>
+            <li><a href="#sell" onclick="UniMarketplace.openPostModal(); return false;">Sell Dorm Items</a></li>
           </ul>
         </div>
         <div>
           <h4>Services</h4>
           <ul class="footer-links">
-            <li><a href="javascript:void(0)" onclick="UniMarketplace.openStatusTrackerModal()">Track Deal Status</a></li>
-            <li><a href="javascript:void(0)" onclick="UniMarketplace.openAgentPortal()">Agent Inquiries Portal</a></li>
+            <li><a href="#track" onclick="UniMarketplace.openStatusTrackerModal(); return false;">Track Deal Status</a></li>
+            <li><a href="#agent" onclick="UniMarketplace.openAgentPortal(); return false;">Agent Inquiries Portal</a></li>
             <li><a href="/#faq">Safety Guidelines</a></li>
+            <li><a href="/favorites">Saved Homes</a></li>
           </ul>
         </div>
         <div>
-          <h4>Legal & Privacy</h4>
+          <h4>Watch &amp; Follow</h4>
           <ul class="footer-links">
-            <li><a href="#">Terms of Service</a></li>
-            <li><a href="#">Privacy Policy (Contact Shield)</a></li>
+            <li><a href="https://www.tiktok.com/@uninest.ke" target="_blank" rel="noopener noreferrer">TikTok Video Tours <span class="footer-social-badge">WATCH</span></a></li>
+            <li><a href="https://www.instagram.com/uninest.ke?psln=MWNuZTA1Zm5wY21jZg==" target="_blank" rel="noopener noreferrer">Instagram Reels <span class="footer-social-badge">VIEW</span></a></li>
             <li><a href="#">Agent Mediation Code</a></li>
           </ul>
         </div>
       </div>
-      <div class="footer-bottom">
-        <div class="footer-bottom-left">
-          &copy; 2026 UniNest&trade;
-        </div>
+    </div>
+    <div class="container" aria-hidden="true">
+      <span class="footer-wordmark">Uni<span class="fill">Nest</span></span>
+    </div>
+    <div class="footer-bottom">
+      <div class="container" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap">
+        <div>&copy; 2026 UniNest&trade; · Built for Kenyan campuses</div>
         <div class="footer-bottom-center">
-          <a href="#" class="footer-legal-link">Terms of Service</a>
-          <a href="#" class="footer-legal-link">Privacy Policy</a>
+          <a href="#">Terms of Service</a>
+          <a href="#">Privacy Policy (Contact Shield)</a>
         </div>
-        <div class="footer-bottom-right footer-social-icons">
-          <a href="https://www.instagram.com/uninest.ke?psln=MWNuZTA1Zm5wY21jZg==" target="_blank" rel="noopener noreferrer" class="footer-social-icon instagram" aria-label="Instagram">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect>
-              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
-              <line x1="17.5" x2="17.51" y1="6.5" y2="6.5"></line>
-            </svg>
+        <div class="footer-social-icons">
+          <a href="https://www.instagram.com/uninest.ke?psln=MWNuZTA1Zm5wY21jZg==" target="_blank" rel="noopener noreferrer" class="footer-social-icon" aria-label="Instagram">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"></line></svg>
           </a>
-          <a href="https://www.tiktok.com/@uninest.ke" target="_blank" rel="noopener noreferrer" class="footer-social-icon tiktok" aria-label="TikTok">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.89 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.52a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3 15.67 6.34 6.34 0 0 0 9.34 22a6.34 6.34 0 0 0 6.34-6.33V9.05c1.26.86 2.76 1.36 4.38 1.41V7.02c-.16 0-.32-.01-.47-.03v-.3z"/>
-            </svg>
+          <a href="https://www.tiktok.com/@uninest.ke" target="_blank" rel="noopener noreferrer" class="footer-social-icon" aria-label="TikTok">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.89 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.52a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3 15.67 6.34 6.34 0 0 0 9.34 22a6.34 6.34 0 0 0 6.34-6.33V9.05c1.26.86 2.76 1.36 4.38 1.41V7.02c-.16 0-.32-.01-.47-.03v-.3z"/></svg>
           </a>
         </div>
       </div>
@@ -700,5 +713,7 @@
   <script src="js/auth.js"></script>
   <script src="js/live-sync.js"></script>
   <script src="js/marketplace.js"></script>
+  <script src="js/uninest-topo.js" defer></script>
+  <script src="js/uninest-ui.js" defer></script>
 </body>
 </html>

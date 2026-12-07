@@ -36,11 +36,7 @@ export default function ApplyButton({ propertyId, initialHasApplied, userId }: {
 
   if (hasApplied) {
     return (
-      <button 
-        disabled
-        className="btn" 
-        style={{ backgroundColor: '#e5e7eb', color: '#6b7280', border: 'none', borderRadius: '24px', cursor: 'not-allowed' }}
-      >
+      <button disabled className="btn btn-secondary">
         Applied (Pending)
       </button>
     )
@@ -50,8 +46,7 @@ export default function ApplyButton({ propertyId, initialHasApplied, userId }: {
     <button 
       onClick={handleApply}
       disabled={isPending}
-      className="btn btn-primary" 
-      style={{ backgroundColor: '#2f4f4f', border: 'none', borderRadius: '24px', opacity: isPending ? 0.7 : 1 }}
+      className="btn btn-ink"
     >
       {isPending ? 'Applying...' : 'Apply Now'}
     </button>

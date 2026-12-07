@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import AuthCard from '@/components/AuthCard';
+import AuthShell from '@/components/AuthShell';
 
 export const metadata = {
   title: 'Sign up - UniNest',
@@ -8,19 +9,18 @@ export const metadata = {
 
 export default function SignupPage() {
   return (
-    <main
-      style={{
-        minHeight: 'calc(100vh - 80px)',
-        padding: '5rem 1rem 3rem',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: '#f8fafc',
-      }}
+    <AuthShell
+      title={
+        <>
+          Start your
+          <br /> <span className="serif-it accent">search</span>
+          <br /> today.
+        </>
+      }
     >
-      <Suspense fallback={<div style={{ textAlign: 'center', color: '#64748b', padding: '2rem' }}>Loading...</div>}>
+      <Suspense fallback={<div className="spinner" aria-label="Loading" />}>
         <AuthCard initialTab="signup" />
       </Suspense>
-    </main>
+    </AuthShell>
   );
 }

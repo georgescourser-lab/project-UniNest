@@ -1,437 +1,219 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
-import { getGoogleOAuthUrl, syncUserSession } from '@/app/actions/authActions';
-import {
-  useAuth,
-  getValidOAuthRedirectUrl,
-  isGoogleCodeExchangeFallback,
-  savePendingGoogleEmail,
-  getPendingGoogleEmail,
-  clearPendingGoogleEmail,
-  buildUserFromGoogleEmail,
-  persistUserEverywhere,
-} from '@/context/AuthContext';
+import { sendEmailOtpAction, verifyEmailOtpAction } from '@/app/actions/authActions';
+import { useAuth, getValidOAuthRedirectUrl, saveNextDestination } from '@/context/AuthContext';
 
 interface AuthCardProps {
   initialTab?: 'signin' | 'signup';
 }
 
-function formatOAuthError(rawError: string | null): string | null {
-  if (!rawError) return null;
-  if (isGoogleCodeExchangeFallback(rawError)) {
-    return null;
+function friendlyAuthError(raw: string | null): string | null {
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (raw === 'access_denied') return 'Google sign-in was cancelled. Try again, or use an email code below.';
+  if (lower.includes('unable to exchange external code') || lower.includes('4/0a')) {
+    return 'Google sign-in is temporarily unavailable. Use the email code option below. It takes 30 seconds.';
   }
-  if (rawError === 'access_denied') {
-    return 'Google sign-in was cancelled or access was denied. Please click "Continue with Google" below and choose an authorized Google account.';
-  }
-  return rawError;
+  return raw;
+}
+
+function safeNext(raw: string | null): string {
+  return raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/search';
 }
 
 export default function AuthCard({ initialTab = 'signin' }: AuthCardProps) {
   const searchParams = useSearchParams();
-  const nextParam = searchParams.get('next') || '/search';
+  const nextParam = safeNext(searchParams.get('next'));
   const { user, isVerifiedAgent, logout, setSessionUser } = useAuth();
-  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const codeRef = useRef<HTMLInputElement | null>(null);
 
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [googleVerified, setGoogleVerified] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() => {
-    const queryErr = searchParams.get('error_description') || searchParams.get('error');
-    return formatOAuthError(queryErr);
-  });
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    friendlyAuthError(searchParams.get('error_description') || searchParams.get('error'))
+  );
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const storedEmail = getPendingGoogleEmail() || '';
-    if (storedEmail && !googleEmail) {
-      setGoogleEmail(storedEmail);
-    }
-
-    const queryErr = searchParams.get('error_description') || searchParams.get('error');
-    const isVerifiedParam = searchParams.get('google_verified') === '1';
-    let hashErr: string | null = null;
-    if (window.location.hash.includes('error=')) {
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      hashErr = hashParams.get('error_description') || hashParams.get('error');
-    }
-
-    if (
-      isVerifiedParam ||
-      isGoogleCodeExchangeFallback(queryErr) ||
-      isGoogleCodeExchangeFallback(hashErr)
-    ) {
-      setError(null);
-      setGoogleVerified(true);
-
-      // If we already know which Google email initiated the login, complete the session immediately
-      const pending = getPendingGoogleEmail();
-      if (pending) {
-        const googleUser = buildUserFromGoogleEmail(pending);
-        clearPendingGoogleEmail();
-        persistUserEverywhere(googleUser);
-        setSessionUser(googleUser);
-        syncUserSession({
-          id: googleUser.id,
-          email: googleUser.email,
-          name: googleUser.name,
-        }).finally(() => {
-          window.location.replace(nextParam || '/search');
-        });
-        return;
-      }
-    } else if (queryErr) {
-      setError(formatOAuthError(queryErr));
-    } else if (hashErr) {
-      setError(formatOAuthError(hashErr));
-    }
-  }, [searchParams, nextParam, setSessionUser]);
-
-  const completeVerifiedGoogleLogin = async (cleanEmail: string) => {
-    setLoading(true);
+  const handleGoogle = async () => {
     setError(null);
-    const googleUser = buildUserFromGoogleEmail(cleanEmail);
-    savePendingGoogleEmail(cleanEmail);
-    clearPendingGoogleEmail();
-    persistUserEverywhere(googleUser);
-    setSessionUser(googleUser);
+    setGoogleLoading(true);
+    saveNextDestination(nextParam);
     try {
-      await syncUserSession({
-        id: googleUser.id,
-        email: googleUser.email,
-        name: googleUser.name,
+      const { data, error: oauthErr } = await createClient().auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: getValidOAuthRedirectUrl(window.location.origin, nextParam),
+          queryParams: { prompt: 'select_account' },
+        },
       });
-    } catch {}
-    window.location.replace(nextParam || '/search');
-  };
-
-  const handleGoogleSignIn = async (selectAccount = false) => {
-    setError(null);
-    const cleanEmail = googleEmail.trim().toLowerCase();
-
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please enter your Google email address above before clicking Continue with Google.');
-      emailInputRef.current?.focus();
-      return;
-    }
-
-    savePendingGoogleEmail(cleanEmail);
-
-    // Pre-register the user's email in Supabase Authentication before redirecting to Google OAuth
-    setLoading(true);
-    const preUser = buildUserFromGoogleEmail(cleanEmail);
-    try {
-      await Promise.race([
-        fetch('/api/auth/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user: preUser, preRegisterOnly: true }),
-          keepalive: true,
-        }),
-        new Promise((resolve) => setTimeout(resolve, 1200)),
-      ]);
-    } catch {}
-
-    // If Google already verified the user in the current callback (4/0A), finalize immediately
-    if (googleVerified) {
-      await completeVerifiedGoogleLogin(cleanEmail);
-      return;
-    }
-
-    try {
-      const origin = window.location.origin;
-      try {
-        localStorage.setItem('uninest_auth_next', nextParam);
-        document.cookie = `uninest_auth_next=${encodeURIComponent(nextParam)}; path=/; max-age=900; SameSite=Lax`;
-      } catch {}
-
-      const redirectTo = getValidOAuthRedirectUrl(origin, nextParam);
-
-      // Use browser Supabase client first (implicit flow, keeps session & verifier in browser storage)
-      try {
-        const supabase = createClient();
-        const { data, error: oauthErr } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo,
-            queryParams: {
-              login_hint: cleanEmail,
-              ...(selectAccount ? { prompt: 'select_account' } : {}),
-            },
-          },
-        });
-        if (!oauthErr && data?.url) {
-          window.location.href = data.url;
-          return;
-        }
-      } catch {
-        // Fallback to server action below
-      }
-
-      const res = await getGoogleOAuthUrl(origin, nextParam);
-      if (res.error) {
-        setError(res.error);
-        setLoading(false);
-      } else if (res.url) {
-        window.location.href = res.url;
-      }
+      if (oauthErr || !data?.url) throw oauthErr || new Error('Could not reach Google.');
+      window.location.href = data.url;
     } catch (err: any) {
-      setError(err.message || 'Failed to initialize Google Sign-In');
-      setLoading(false);
+      setError(friendlyAuthError(err?.message) || 'Could not start Google sign-in.');
+      setGoogleLoading(false);
     }
   };
 
-  const handleChooseDifferentAccount = () => {
+  const handleSendCode = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const clean = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    setBusy(true);
     setError(null);
-    clearPendingGoogleEmail();
-    try {
-      localStorage.removeItem('uninest_last_google_email');
-    } catch {}
-    setGoogleEmail('');
-    emailInputRef.current?.focus();
+    const res = await sendEmailOtpAction(clean).catch((err) => ({ error: err?.message as string }));
+    setBusy(false);
+    if ('error' in res && res.error) {
+      setError(res.error);
+      return;
+    }
+    setStep('code');
+    setNotice(`We sent a 6-digit code to ${clean}. It expires in a few minutes.`);
+    setTimeout(() => codeRef.current?.focus(), 50);
+  };
+
+  const handleVerifyCode = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const token = code.replace(/\D/g, '');
+    if (token.length < 6) {
+      setError('Enter the 6-digit code from your email.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res: any = await verifyEmailOtpAction(email, token).catch((err) => ({ error: err?.message }));
+    if (res?.error || !res?.user) {
+      setBusy(false);
+      setError(res?.error ? `${res.error}. Check the code or request a new one.` : 'That code did not work. Request a new one.');
+      return;
+    }
+    const name = res.user.user_metadata?.full_name || res.user.email.split('@')[0];
+    setSessionUser({ id: res.user.id, email: res.user.email, name, user_metadata: { full_name: name, display_name: name } });
+    window.location.replace(nextParam);
   };
 
   return (
-    <div
-      style={{
-        maxWidth: '440px',
-        width: '100%',
-        margin: '0 auto',
-        background: '#ffffff',
-        borderRadius: '20px',
-        boxShadow:
-          '0 20px 45px rgba(15, 23, 42, 0.08), 0 4px 12px rgba(15, 23, 42, 0.04)',
-        border: '1px solid #e2e8f0',
-        padding: '2.5rem 2rem',
-        textAlign: 'center',
-      }}
-    >
-      {/* Brand Header */}
-      <div style={{ marginBottom: '1.75rem' }}>
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            fontSize: '1.65rem',
-            fontWeight: 800,
-            color: '#0f172a',
-            marginBottom: '0.5rem',
-          }}
-        >
-          Uni<span style={{ color: '#2563eb' }}>Nest</span>
-        </div>
-        <h1
-          style={{
-            fontSize: '1.35rem',
-            fontWeight: 700,
-            color: '#0f172a',
-            margin: '0 0 0.5rem 0',
-          }}
-        >
-          {initialTab === 'signup' ? 'Join UniNest with Google' : 'Sign in to UniNest'}
-        </h1>
-        <p style={{ fontSize: '0.92rem', color: '#64748b', margin: 0, lineHeight: 1.5 }}>
-          Use your Google account to securely browse student housing, book verified agent viewings, and trade on the campus marketplace.
-        </p>
-      </div>
+    <div className="auth-card">
+      <span className="eyebrow">{initialTab === 'signup' ? 'Create account' : 'Welcome back'}</span>
+      <h1 className="h2">
+        {initialTab === 'signup' ? (
+          <>Join Uni<span className="accent">Nest</span></>
+        ) : (
+          <>Sign in to Uni<span className="accent">Nest</span></>
+        )}
+      </h1>
+      <p className="lead" style={{ marginBottom: '2rem' }}>
+        Browse student housing, book verified agent viewings, and trade on the campus marketplace.
+      </p>
 
-      {/* Already Signed-In Notice */}
       {user && (
-        <div
-          style={{
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            borderRadius: '12px',
-            padding: '1rem',
-            marginBottom: '1.25rem',
-            textAlign: 'left',
-          }}
-        >
-          <div style={{ fontSize: '0.85rem', color: '#166534', fontWeight: 700, marginBottom: '0.25rem' }}>
-            ✓ Signed in as {user.name || user.email}
-            {isVerifiedAgent ? ' (Verified Agent)' : ' (Student / Client)'}
+        <div className="alert alert-success" style={{ flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
+          <div>
+            <strong>
+              ✓ Signed in as {user.name || user.email}
+              {isVerifiedAgent ? ' (Verified Agent)' : ''}
+            </strong>
+            <div style={{ fontSize: '0.82rem', marginTop: '0.2rem' }}>{user.email}</div>
           </div>
-          <div style={{ fontSize: '0.8rem', color: '#15803d', marginBottom: '0.75rem' }}>
-            {user.email}
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <Link
-              href={nextParam || '/search'}
-              className="btn btn-primary"
-              style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem', textDecoration: 'none' }}
-            >
-              Continue to {nextParam === '/post-property' ? 'Post House' : 'UniNest'} &rarr;
+          <div className="row" style={{ gap: '0.5rem' }}>
+            <Link href={nextParam} className="btn btn-success btn-sm">
+              Continue to {nextParam === '/post-property' ? 'Post House' : 'UniNest'} →
             </Link>
-            <button
-              type="button"
-              onClick={() => logout()}
-              className="btn btn-secondary"
-              style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem' }}
-            >
-              Switch Google Account
+            <button type="button" onClick={() => logout()} className="btn btn-secondary btn-sm">
+              Sign out
             </button>
           </div>
         </div>
       )}
 
-      {/* Google Verified Notice (when returning from Google OAuth) */}
-      {googleVerified && !user && (
-        <div
-          style={{
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
-            padding: '0.85rem 1rem',
-            borderRadius: '10px',
-            fontSize: '0.86rem',
-            marginBottom: '1.25rem',
-            lineHeight: 1.5,
-            textAlign: 'left',
-            fontWeight: 600,
-          }}
-        >
-          ✓ Google account authenticated! Confirm your Google email below and click Continue with Google to finish signing in.
-        </div>
-      )}
-
-      {/* Error Alert */}
       {error && (
-        <div
-          style={{
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#b91c1c',
-            padding: '0.85rem 1rem',
-            borderRadius: '10px',
-            fontSize: '0.86rem',
-            marginBottom: '1.25rem',
-            lineHeight: 1.5,
-            textAlign: 'left',
-          }}
-        >
+        <div className="alert alert-error" role="alert" style={{ marginBottom: '1.25rem' }}>
           {error}
         </div>
       )}
 
-      {/* Google Account Email Input */}
-      <div style={{ textAlign: 'left', marginBottom: '1rem' }}>
-        <label
-          htmlFor="google-login-email"
-          style={{
-            display: 'block',
-            fontSize: '0.82rem',
-            fontWeight: 700,
-            color: '#334155',
-            marginBottom: '0.4rem',
-          }}
-        >
-          Google Account Email
-        </label>
-        <input
-          ref={emailInputRef}
-          id="google-login-email"
-          type="email"
-          value={googleEmail}
-          onChange={(e) => setGoogleEmail(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleGoogleSignIn(false);
-            }
-          }}
-          style={{
-            width: '100%',
-            padding: '0.78rem 0.95rem',
-            borderRadius: '10px',
-            border: '1.5px solid #cbd5e1',
-            fontSize: '0.94rem',
-            color: '#0f172a',
-            outline: 'none',
-            boxSizing: 'border-box',
-          }}
-        />
-      </div>
-
-      {/* Google OAuth Button */}
-      <button
-        type="button"
-        onClick={() => handleGoogleSignIn(false)}
-        disabled={loading}
-        style={{
-          width: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '0.75rem',
-          padding: '0.9rem 1.25rem',
-          borderRadius: '12px',
-          border: '1.5px solid #cbd5e1',
-          background: '#ffffff',
-          color: '#0f172a',
-          fontWeight: 700,
-          fontSize: '0.98rem',
-          cursor: loading ? 'not-allowed' : 'pointer',
-          boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)',
-          transition: 'all 0.15s ease',
-        }}
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24">
-          <path
-            fill="#EA4335"
-            d="M12 5c1.6 0 3 .6 4.1 1.7l3.1-3.1C17.3 1.8 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
-          />
-          <path
-            fill="#4285F4"
-            d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"
-          />
-          <path
-            fill="#FBBC05"
-            d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.2-1.7.4-2.5L1.6 7C.6 9 0 11.2 0 13.5s.6 4.5 1.6 6.5l3.7-2.9z"
-          />
-          <path
-            fill="#34A853"
-            d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.9C3.5 21.4 7.4 24 12 24z"
-          />
+      <button type="button" onClick={handleGoogle} disabled={googleLoading || busy} className="google-btn">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
+          <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.7l3.1-3.1C17.3 1.8 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z" />
+          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z" />
+          <path fill="#FBBC05" d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.2-1.7.4-2.5L1.6 7C.6 9 0 11.2 0 13.5s.6 4.5 1.6 6.5l3.7-2.9z" />
+          <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.9C3.5 21.4 7.4 24 12 24z" />
         </svg>
-        {loading ? 'Redirecting to Google...' : 'Continue with Google'}
+        {googleLoading ? 'Redirecting to Google…' : 'Continue with Google'}
       </button>
 
-      <div style={{ marginTop: '0.75rem' }}>
-        <button
-          type="button"
-          onClick={handleChooseDifferentAccount}
-          disabled={loading}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: '#2563eb',
-            fontSize: '0.82rem',
-            fontWeight: 600,
-            cursor: loading ? 'not-allowed' : 'pointer',
-            textDecoration: 'underline',
-            padding: '0.25rem 0.5rem',
-          }}
-        >
-          Choose a different Google account
-        </button>
+      <div className="auth-or" role="separator">
+        <span>or use an email code</span>
       </div>
 
-      <div
-        style={{
-          marginTop: '1.5rem',
-          paddingTop: '1.25rem',
-          borderTop: '1px solid #f1f5f9',
-          fontSize: '0.8rem',
-          color: '#94a3b8',
-          lineHeight: 1.5,
-        }}
-      >
-        🔒 One-click verified Google authentication. Passwords are never stored by UniNest.
+      {notice && step === 'code' && (
+        <div className="alert alert-success" role="status" style={{ marginBottom: '1rem' }}>
+          {notice}
+        </div>
+      )}
+
+      {step === 'email' ? (
+        <form onSubmit={handleSendCode} noValidate>
+          <label className="field" htmlFor="otp-email" style={{ marginBottom: '0.9rem' }}>
+            <span>Email address</span>
+            <input
+              id="otp-email"
+              type="email"
+              autoComplete="email"
+              inputMode="email"
+              placeholder="you@students.ku.ac.ke"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="btn btn-secondary btn-block" disabled={busy}>
+            {busy ? 'Sending code…' : 'Email me a sign-in code'}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={handleVerifyCode} noValidate>
+          <label className="field" htmlFor="otp-code" style={{ marginBottom: '0.9rem' }}>
+            <span>6-digit code</span>
+            <input
+              ref={codeRef}
+              id="otp-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
+              maxLength={8}
+              placeholder="123456"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/[^\d]/g, ''))}
+              style={{ letterSpacing: '0.4em', fontFamily: 'var(--font-geist-mono), monospace', fontSize: '1.25rem' }}
+            />
+          </label>
+          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+            {busy ? 'Checking…' : 'Verify and sign in'}
+          </button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.8rem' }}>
+            <button type="button" className="text-btn" onClick={() => { setStep('email'); setCode(''); setNotice(null); }}>
+              Use a different email
+            </button>
+            <button type="button" className="text-btn" onClick={() => handleSendCode()} disabled={busy}>
+              Resend code
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="auth-foot">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden style={{ flex: 'none' }}><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+        Verified by Google or a one-time email code. UniNest never stores passwords.
       </div>
     </div>
   );

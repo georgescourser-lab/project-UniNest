@@ -1,5 +1,5 @@
 import { getSoldPropertiesArchive } from '@/app/actions/propertyActions';
-import { getCloudDatabase } from '@/lib/cloudStore';
+import { listMarketplaceItems } from '@/lib/cloudStore';
 import { SoldListing } from '@/data/soldListings';
 import SoldCatalogClient from './SoldCatalogClient';
 
@@ -11,13 +11,12 @@ export const metadata = {
 };
 
 export default async function SoldPage() {
-  const [serverSoldHouses, db] = await Promise.all([
+  const [serverSoldHouses, soldItems] = await Promise.all([
     getSoldPropertiesArchive(),
-    getCloudDatabase(),
+    listMarketplaceItems(['Sold']).catch(() => []),
   ]);
 
-  const serverSoldItems: SoldListing[] = (db.marketplace || [])
-    .filter((item) => item.status === 'Sold')
+  const serverSoldItems: SoldListing[] = soldItems
     .map((item) => ({
       id: `cloud-sold-${item.listingRef || item.id}`,
       title: item.title,

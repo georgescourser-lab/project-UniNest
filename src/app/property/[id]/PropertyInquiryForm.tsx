@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useEffect } from 'react'
 import { submitPropertyInquiry, InquiryState } from '@/app/actions/inquiryActions'
-import { getCurrentUser, syncUserSession } from '@/app/actions/authActions'
+import { getCurrentUser } from '@/app/actions/authActions'
 import { useAuth, getStoredUser } from '@/context/AuthContext'
 
 export default function PropertyInquiryForm({ 
@@ -45,11 +45,6 @@ export default function PropertyInquiryForm({
         (resolved.email ? resolved.email.split('@')[0] : '')
       if (nameVal) setClientName((prev) => prev || nameVal)
       if (resolved.email) setClientEmail((prev) => prev || resolved.email)
-      syncUserSession({
-        id: resolved.id,
-        email: resolved.email,
-        name: nameVal,
-      }).catch(() => {})
     } else {
       getCurrentUser().then((u) => {
         if (u) {
@@ -105,145 +100,85 @@ export default function PropertyInquiryForm({
 
   const activeUser = currentUser || authUser
 
+
   return (
-    <div className="inquiry-form-card" style={{ marginTop: '1.5rem', background: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '1.5rem', boxShadow: 'var(--shadow-sm)' }}>
-      <div style={{ marginBottom: '1rem' }}>
-        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-          Agent-Controlled Viewing
-        </span>
-        <h3 style={{ margin: '0.25rem 0 0.5rem 0', fontSize: '1.25rem', color: '#0f172a' }}>
-          Request House Viewing
-        </h3>
-        <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b' }}>
-          An authorized UniNest agent coordinates and accompanies all viewings. Landlord contact details are kept private.
-        </p>
-      </div>
+    <div className="inquiry-form-card">
+      <span className="eyebrow">Agent-controlled viewing</span>
+      <h3 className="h3" style={{ margin: '0.75rem 0 0.5rem' }}>Request a viewing</h3>
+      <p className="small muted" style={{ marginBottom: '1.25rem' }}>
+        An authorized UniNest agent coordinates and accompanies every viewing. Landlord contact details stay private.
+      </p>
 
       {state?.error && (
-        <div style={{ background: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1rem' }}>
+        <div className="alert alert-error" role="alert" style={{ marginBottom: '1rem' }}>
           {state.error}
         </div>
       )}
 
       {state?.success && (
-        <div style={{ background: '#dcfce7', border: '1px solid #bbf7d0', padding: '1.25rem', borderRadius: '8px', color: '#166534', marginBottom: '1rem' }}>
-          <div style={{ fontWeight: 700, fontSize: '1.05rem', marginBottom: '0.35rem' }}>✓ Viewing Request Registered</div>
-          <p style={{ fontSize: '0.88rem', margin: '0 0 0.75rem 0' }}>{state.message}</p>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <div style={{ fontSize: '0.82rem', background: '#ffffff', padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px dashed #86efac', display: 'inline-block' }}>
-              Inquiry Ref: <strong>{state.refCode}</strong>
-            </div>
-            <a
-              href={`/marketplace.html?track=deal&ref=${encodeURIComponent(state.refCode || '')}`}
-              style={{ fontSize: '0.82rem', fontWeight: 700, color: '#15803d', textDecoration: 'underline' }}
-            >
-              Track Viewing Status &rarr;
-            </a>
+        <div className="alert alert-success" role="status" style={{ flexDirection: 'column', gap: '0.75rem' }}>
+          <div>
+            <strong style={{ fontSize: '1.02rem' }}>✓ Viewing request registered</strong>
+            <p style={{ marginTop: '0.35rem' }}>{state.message}</p>
           </div>
+          <span className="ref-code">REF · {state.refCode}</span>
+          <a
+            href={`/marketplace.html?track=deal&ref=${encodeURIComponent(state.refCode || '')}`}
+            className="btn btn-success btn-sm"
+            style={{ alignSelf: 'flex-start' }}
+          >
+            Track viewing status →
+          </a>
         </div>
       )}
 
       {!state?.success && (
-        <form action={formAction} onSubmit={handleFormSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form action={formAction} onSubmit={handleFormSubmit} className="form-grid">
           <input type="hidden" name="propertyId" value={propertyId} />
           <input type="hidden" name="authenticatedUserId" value={activeUser?.id || ''} />
           <input type="hidden" name="authenticatedUserEmail" value={activeUser?.email || ''} />
           <input type="hidden" name="authenticatedUserName" value={activeUser?.name || activeUser?.user_metadata?.full_name || ''} />
 
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-              Your Name *
+          <label className="field">
+            <span>Your name <span className="req">*</span></span>
+            <input type="text" name="clientName" required autoComplete="name" value={clientName} onChange={(e) => setClientName(e.target.value)} />
+          </label>
+
+          <div className="form-row-2">
+            <label className="field">
+              <span>Phone <span className="req">*</span></span>
+              <input type="tel" name="clientPhone" required autoComplete="tel" placeholder="07XX XXX XXX" value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} />
             </label>
-            <input
-              type="text"
-              name="clientName"
-              required
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem' }}
-            />
+            <label className="field">
+              <span>Email (updates)</span>
+              <input type="email" name="clientEmail" autoComplete="email" value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} />
+            </label>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-                Phone Number *
-              </label>
-              <input
-                type="tel"
-                name="clientPhone"
-                required
-                value={clientPhone}
-                onChange={(e) => setClientPhone(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-                Email (Updates)
-              </label>
-              <input
-                type="email"
-                name="clientEmail"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-                Preferred Date *
-              </label>
-              <input
-                type="date"
-                name="preferredDate"
-                required
-                value={preferredDate}
-                onChange={(e) => setPreferredDate(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-                Time Window *
-              </label>
-              <select
-                name="preferredTime"
-                value={preferredTime}
-                onChange={(e) => setPreferredTime(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem' }}
-              >
-                <option value="Morning (9:00 AM - 12:00 PM)">Morning (9 AM - 12 PM)</option>
-                <option value="Afternoon (1:00 PM - 4:00 PM)">Afternoon (1 PM - 4 PM)</option>
-                <option value="Evening (4:00 PM - 6:00 PM)">Evening (4 PM - 6 PM)</option>
+          <div className="form-row-2">
+            <label className="field">
+              <span>Preferred date <span className="req">*</span></span>
+              <input type="date" name="preferredDate" required value={preferredDate} onChange={(e) => setPreferredDate(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Time window <span className="req">*</span></span>
+              <select name="preferredTime" value={preferredTime} onChange={(e) => setPreferredTime(e.target.value)}>
+                <option value="Morning (9:00 AM - 12:00 PM)">Morning (9–12)</option>
+                <option value="Afternoon (1:00 PM - 4:00 PM)">Afternoon (1–4)</option>
+                <option value="Evening (4:00 PM - 6:00 PM)">Evening (4–6)</option>
               </select>
-            </div>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b', marginBottom: '0.3rem' }}>
-              Special Notes / Move-in Date
             </label>
-            <textarea
-              name="notes"
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              style={{ width: '100%', padding: '0.65rem 0.85rem', border: '1.5px solid #cbd5e1', borderRadius: '8px', fontSize: '0.9rem', resize: 'vertical' }}
-            />
           </div>
 
-          <button
-            type="submit"
-            disabled={isPending}
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '0.75rem', fontWeight: 600, marginTop: '0.5rem' }}
-          >
-            {isPending ? 'Routing to Agent...' : 'Submit Viewing Request'}
+          <label className="field">
+            <span>Notes / move-in date</span>
+            <textarea name="notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Moving in January, need parking" />
+          </label>
+
+          <button type="submit" disabled={isPending} className="btn btn-accent btn-lg btn-block" style={{ marginTop: '0.25rem' }}>
+            {isPending ? 'Routing to agent…' : 'Submit viewing request'}
           </button>
+          <p className="hint" style={{ textAlign: 'center' }}>Free · No deposit before viewing · Agent confirms within hours</p>
         </form>
       )}
     </div>

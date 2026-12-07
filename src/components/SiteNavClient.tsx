@@ -35,36 +35,39 @@ export default function SiteNavClient({
 
   return (
     <div className="nav-actions">
-      <a href="/marketplace.html#sell" className="btn-nav-outline">
-        + List Item
+      <a href="/marketplace.html#sell" className="nav-chip">
+        + List item
       </a>
 
       {activeUser ? (
         <>
           {isVerifiedAgent ? (
             <>
-              <Link href="/post-property" className="btn-nav-outline">
-                + Post House
+              <Link href="/post-property" className="nav-chip">
+                + Post house
               </Link>
-              <a href="/marketplace.html?portal=agent" className="btn-nav-outline">
-                Agent Portal
+              <a href="/marketplace.html?portal=agent" className="nav-chip">
+                Agent portal
               </a>
             </>
           ) : (
-            <a href="/marketplace.html#track" className="btn-nav-outline">
-              Track Deal
+            <a href="/marketplace.html#track" className="nav-chip">
+              Track deal
             </a>
           )}
-          <Link href="/profile" className="btn-nav-outline">
-            {displayName}
-            {isVerifiedAgent ? ' ✓' : ''}
+          <Link href="/profile" className="nav-chip" title={activeEmail}>
+            <span className="nav-avatar" aria-hidden>
+              {(displayName.charAt(0) || 'U').toUpperCase()}
+            </span>
+            <span style={{ maxWidth: '9rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>{displayName}</span>
+            {isVerifiedAgent ? <span className="verified-tick" aria-label="Verified agent">✓</span> : null}
           </Link>
           <button
             type="button"
             onClick={() => logout()}
             className="btn-nav-solid"
           >
-            Sign Out
+            Sign out
           </button>
         </>
       ) : (
@@ -75,4 +78,3 @@ export default function SiteNavClient({
     </div>
   );
 }
-

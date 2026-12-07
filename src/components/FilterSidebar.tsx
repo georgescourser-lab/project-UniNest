@@ -3,22 +3,31 @@
 import { useRouter, useSearchParams } from 'next/navigation'
 import { FormEvent } from 'react'
 
+const TYPES = ['2 Bedroom', '1 Bedroom', 'Studio', 'Bedsitter', 'Single Room']
+const CAMPUSES: [string, string][] = [
+  ['KU', 'KU Main'],
+  ['UoN', 'UoN'],
+  ['JKUAT', 'JKUAT'],
+  ['Strathmore', 'Strathmore'],
+]
+
 export default function FilterSidebar() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  
+
   const currentTypes = searchParams.getAll('type')
   const currentCampuses = searchParams.getAll('campus')
+  const hasFilters = currentTypes.length > 0 || currentCampuses.length > 0 || !!searchParams.get('location')
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const formData = new FormData(e.currentTarget)
-    
+
     const params = new URLSearchParams()
-    
+
     const types = formData.getAll('type')
     types.forEach(t => params.append('type', t as string))
-    
+
     const campuses = formData.getAll('campus')
     campuses.forEach(c => params.append('campus', c as string))
 
@@ -26,44 +35,38 @@ export default function FilterSidebar() {
   }
 
   return (
-    <aside className="filter-sidebar">
-      <form onSubmit={handleSubmit}>
-        <div className="filter-group">
-          <h4>Property Type</h4>
-          <label>
-            <input type="checkbox" name="type" value="2 Bedroom" defaultChecked={currentTypes.includes('2 Bedroom')} /> 2 Bedroom
-          </label>
-          <label>
-            <input type="checkbox" name="type" value="1 Bedroom" defaultChecked={currentTypes.includes('1 Bedroom')} /> 1 Bedroom
-          </label>
-          <label>
-            <input type="checkbox" name="type" value="Studio" defaultChecked={currentTypes.includes('Studio')} /> Studio
-          </label>
-          <label>
-            <input type="checkbox" name="type" value="Bedsitter" defaultChecked={currentTypes.includes('Bedsitter')} /> Bedsitter
-          </label>
-          <label>
-            <input type="checkbox" name="type" value="Single Room" defaultChecked={currentTypes.includes('Single Room')} /> Single Room
-          </label>
+    <aside className="filter-sidebar" aria-label="Filters">
+      <form onSubmit={handleSubmit} key={searchParams.toString()}>
+        <fieldset className="filter-group" style={{ border: 0, padding: 0, margin: 0 }}>
+          <h4>Property type</h4>
+          <div className="filter-options">
+            {TYPES.map((t) => (
+              <label key={t} className="check-pill">
+                <input type="checkbox" name="type" value={t} defaultChecked={currentTypes.includes(t)} />
+                <span>{t}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="filter-group" style={{ border: 0, padding: 0, margin: 0 }}>
+          <h4>Campus / location</h4>
+          <div className="filter-options">
+            {CAMPUSES.map(([v, l]) => (
+              <label key={v} className="check-pill">
+                <input type="checkbox" name="campus" value={v} defaultChecked={currentCampuses.includes(v)} />
+                <span>{l}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="filter-actions">
+          <button type="submit" className="btn btn-ink" style={{ flex: 1 }}>Apply filters</button>
+          {hasFilters ? (
+            <button type="button" className="btn btn-secondary" onClick={() => router.push('/search')}>Clear</button>
+          ) : null}
         </div>
-        
-        <div className="filter-group">
-          <h4>Campus/Location</h4>
-          <label>
-            <input type="checkbox" name="campus" value="KU" defaultChecked={currentCampuses.includes('KU')} /> KU Main
-          </label>
-          <label>
-            <input type="checkbox" name="campus" value="UoN" defaultChecked={currentCampuses.includes('UoN')} /> UoN
-          </label>
-          <label>
-            <input type="checkbox" name="campus" value="JKUAT" defaultChecked={currentCampuses.includes('JKUAT')} /> JKUAT
-          </label>
-          <label>
-            <input type="checkbox" name="campus" value="Strathmore" defaultChecked={currentCampuses.includes('Strathmore')} /> Strathmore
-          </label>
-        </div>
-        
-        <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Apply Filters</button>
       </form>
     </aside>
   )

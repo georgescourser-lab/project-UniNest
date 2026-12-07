@@ -5,19 +5,20 @@ import { usePathname } from 'next/navigation';
 
 export default function NavLinks({ isLoggedIn = false, isAdmin = false }: { isLoggedIn?: boolean; isAdmin?: boolean }) {
   const pathname = usePathname();
-  const linkClassName = (href: string) => {
-    if (href === '/' && pathname === '/') return 'active';
-    if (href !== '/' && pathname?.startsWith(href)) return 'active';
-    return '';
+  const isActive = (href: string) => {
+    if (href === '/') return pathname === '/';
+    return !!pathname?.startsWith(href);
   };
+  const cls = (href: string) => (isActive(href) ? 'active' : '');
+  const aria = (href: string) => (isActive(href) ? ('page' as const) : undefined);
 
   return (
     <div className="nav-links">
-      <Link href="/" className={linkClassName('/')}>Home</Link>
-      <Link href="/search" className={linkClassName('/search')}>Properties</Link>
-      <Link href="/agents" className={linkClassName('/agents')}>Agents</Link>
+      <Link href="/" className={cls('/')} aria-current={aria('/')}>Home</Link>
+      <Link href="/search" className={cls('/search')} aria-current={aria('/search')}>Properties</Link>
+      <Link href="/agents" className={cls('/agents')} aria-current={aria('/agents')}>Agents</Link>
       <a href="/marketplace.html" className={pathname?.startsWith('/marketplace') ? 'active' : ''}>Marketplace</a>
-      <Link href="/sold" className={linkClassName('/sold')}>Sold</Link>
+      <Link href="/sold" className={cls('/sold')} aria-current={aria('/sold')}>Sold</Link>
     </div>
   );
 }

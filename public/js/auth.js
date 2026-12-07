@@ -138,7 +138,6 @@
             );
             localStorage.setItem(STORAGE_KEY_USER, JSON.stringify({ id: u.id, email: u.email, name: u.name }));
             document.cookie = `${CLIENT_COOKIE_NAME}=${encoded}; path=/; max-age=2592000; SameSite=Lax`;
-            document.cookie = `${SESSION_COOKIE_NAME}=${encoded}; path=/; max-age=2592000; SameSite=Lax`;
             return u;
           }
           if (parsed?.access_token) {
@@ -158,32 +157,48 @@
     return null;
   }
 
+  /** Display copy only. The server session is issued by /api/auth/session after it verifies a Supabase token. */
   function setStoredUser(user) {
     if (!user || !user.email) return;
     const payload = {
-      id: user.id || 'user_' + Date.now(),
+      id: user.id,
       email: user.email.toLowerCase(),
       name:
         user.name ||
-        (user.user_metadata &&
-          (user.user_metadata.full_name || user.user_metadata.name)) ||
+        (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) ||
         user.email.split('@')[0],
       createdAt: Date.now(),
     };
     currentUser = payload;
     try {
       localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(payload));
-      const encoded = encodeURIComponent(JSON.stringify(payload));
-      document.cookie = `${CLIENT_COOKIE_NAME}=${encoded}; path=/; max-age=2592000; SameSite=Lax`;
-      document.cookie = `${SESSION_COOKIE_NAME}=${encoded}; path=/; max-age=2592000; SameSite=Lax`;
-      fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: payload }),
-      }).catch(() => {});
     } catch (e) {}
     updateNavbarAuthUI();
     renderNavActions();
+  }
+
+  /** Hand a Supabase access token to the server; it verifies it and issues the session. */
+  async function syncWithServer(accessToken) {
+    if (!accessToken) return null;
+    try {
+      const res = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken: accessToken }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.user) {
+        setStoredUser(data.user);
+        return data.user;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  /** Sign-in happens on the verified /login page (Google or emailed code), then returns here. */
+  function goToLogin() {
+    const next = window.location.pathname + window.location.search + window.location.hash;
+    window.location.href = '/login?next=' + encodeURIComponent(next);
   }
 
   function clearStoredUser() {
@@ -319,7 +334,12 @@
     alertEl.textContent = msg;
   }
 
-  function openAuthModal(_mode = 'signin', options = {}) {
+  function openAuthModal() {
+    goToLogin();
+  }
+
+  // eslint-disable-next-line no-unused-vars
+  function openAuthModalLegacy(_mode = 'signin', options = {}) {
     ensureAuthModalInjected();
     setAlert(null);
     const modal = document.getElementById('uni-auth-modal');
@@ -451,7 +471,12 @@
     return 'https://www.uni-nest.app/';
   }
 
-  async function signInWithGoogle(selectAccount = false) {
+  async function signInWithGoogle() {
+    goToLogin();
+  }
+
+  // eslint-disable-next-line no-unused-vars
+  async function signInWithGoogleLegacy(selectAccount = false) {
     setAlert(null);
     const emailInput = document.getElementById('uni-google-email');
     const cleanEmail = emailInput ? (emailInput.value || '').trim().toLowerCase() : '';
@@ -662,116 +687,52 @@
     updateNavbarAuthUI();
     renderNavActions();
 
-    // Check URL hash fragment for Google OAuth implicit flow tokens or OAuth errors
     const activeHash = window.location.hash || INITIAL_URL_HASH;
-    if (
-      (window.location.search && window.location.search.includes('error=')) ||
-      (activeHash && activeHash.includes('error='))
-    ) {
-      const combinedErr = (window.location.search || '') + ' ' + (activeHash || '');
-      const isCodeExchangeFallback =
-        combinedErr.toLowerCase().includes('unable+to+exchange+external+code') ||
-        combinedErr.toLowerCase().includes('unable to exchange external code') ||
-        combinedErr.toLowerCase().includes('4/0a') ||
-        combinedErr.toLowerCase().includes('4%2f0a');
+    const query = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams((activeHash || '').replace(/^#/, ''));
 
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
-
-      if (isCodeExchangeFallback) {
-        const pendingEmail = getPendingGoogleEmail();
-        if (pendingEmail) {
-          const googleUser = buildUserFromGoogleEmail(pendingEmail);
-          setStoredUser(googleUser);
-          try {
-            await Promise.race([
-              fetch('/api/auth/session', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user: googleUser }),
-                keepalive: true,
-              }),
-              new Promise((resolve) => setTimeout(resolve, 1500)),
-            ]);
-          } catch (e) {}
-          showToast('Signed in with Google!', 'success');
-          try {
-            const savedNext = localStorage.getItem('uninest_auth_next');
-            if (savedNext && savedNext.startsWith('/')) {
-              localStorage.removeItem('uninest_auth_next');
-              if (savedNext !== window.location.pathname) {
-                window.location.replace(savedNext);
-                return;
-              }
-            }
-          } catch (e) {}
-        } else {
-          window.location.replace('/login?google_verified=1');
-          return;
-        }
-      } else {
-        showToast('Google sign-in was cancelled or denied. Please try again.', 'error');
-      }
+    // OAuth landed on this page: the callback page completes it on the server.
+    if (query.get('code') || query.get('error') || hashParams.get('error') || hashParams.get('access_token')) {
+      window.location.replace(
+        '/auth/callback' + (window.location.search ? window.location.search + '&' : '?') +
+          'next=' + encodeURIComponent('/marketplace.html') + (activeHash || '')
+      );
+      return;
     }
 
-    if (activeHash && activeHash.includes('access_token')) {
+    // The server decides who is signed in; the page display follows it.
+    let serverUser = null;
+    try {
+      const res = await fetch('/api/auth/session', { cache: 'no-store' });
+      const data = await res.json();
+      serverUser = data && data.user;
+    } catch (e) {}
+
+    if (serverUser) {
+      setStoredUser(serverUser);
+    } else {
+      let synced = null;
       try {
-        const hashParams = new URLSearchParams(activeHash.replace(/^#/, ''));
-        const accessToken = hashParams.get('access_token');
-        const refreshToken = hashParams.get('refresh_token');
-        if (accessToken) {
-          const decoded = decodeJwtUser(accessToken);
-          if (decoded) {
-            setStoredUser(decoded);
+        if (window.supabaseClient && window.supabaseClient.auth) {
+          const { data } = await window.supabaseClient.auth.getSession();
+          if (data && data.session && data.session.access_token) {
+            synced = await syncWithServer(data.session.access_token);
           }
-          if (refreshToken && window.supabaseClient && window.supabaseClient.auth) {
-            const { data, error } = await window.supabaseClient.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            });
-            if (!error && data?.user) {
-              setStoredUser(data.user);
-            }
-          }
-          showToast('Signed in with Google!', 'success');
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState(
-              null,
-              '',
-              window.location.pathname + window.location.search
-            );
-          }
-          try {
-            const savedNext = localStorage.getItem('uninest_auth_next');
-            if (savedNext && savedNext.startsWith('/')) {
-              localStorage.removeItem('uninest_auth_next');
-              if (savedNext !== window.location.pathname) {
-                window.location.replace(savedNext);
-                return;
-              }
-            }
-          } catch (e) {}
         }
       } catch (e) {}
+      if (!synced && currentUser) {
+        currentUser = null;
+        try { localStorage.removeItem(STORAGE_KEY_USER); } catch (e) {}
+        updateNavbarAuthUI();
+        renderNavActions();
+      }
     }
 
-    // Listen to Supabase session changes if available
     try {
       if (window.supabaseClient && window.supabaseClient.auth) {
-        const { data } = await window.supabaseClient.auth.getSession();
-        if (data?.session?.user) {
-          setStoredUser(data.session.user);
-        }
-        window.supabaseClient.auth.onAuthStateChange((_event, session) => {
-          if (session?.user) {
-            setStoredUser(session.user);
-            closeAuthModal();
-            if (typeof pendingAction === 'function') {
-              const cb = pendingAction;
-              pendingAction = null;
-              setTimeout(() => cb(currentUser), 150);
-            }
+        window.supabaseClient.auth.onAuthStateChange((event, session) => {
+          if (event === 'SIGNED_IN' && session && session.access_token && !currentUser) {
+            syncWithServer(session.access_token);
           }
         });
       }

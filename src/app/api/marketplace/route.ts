@@ -1,419 +1,201 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  getCloudDatabase,
-  addCloudMarketplaceItem,
-  updateCloudMarketplaceItem,
-  removeCloudMarketplaceItem,
-  CloudMarketplaceItem,
-} from '@/lib/cloudStore';
-import { MARKETPLACE_ITEMS } from '@/data/marketplaceItems';
-import { getCurrentUser } from '@/app/actions/authActions';
 import { revalidatePath } from 'next/cache';
-
-const VERIFIED_AGENT_EMAILS = [
-  'georgescourser@gmail.com',
-  'oderocarilus@gmail.com',
-];
+import {
+  addCloudMarketplaceItem,
+  getMarketplaceItem,
+  listMarketplaceItems,
+  removeCloudMarketplaceItem,
+  updateCloudMarketplaceItem,
+  type CloudMarketplaceItem,
+} from '@/lib/cloudStore';
+import { agentForCampus, getSessionContext } from '@/lib/access';
+import { normalizeMediaList } from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
 
-function toPublicMarketplaceItem(item: CloudMarketplaceItem): CloudMarketplaceItem {
-  const publicItem = { ...item };
-  delete publicItem.ownerLegalName;
-  delete publicItem.ownerPhone;
-  delete publicItem.ownerEmail;
-  delete publicItem.ownerPrivateAddress;
-  return publicItem;
+const NO_STORE = { 'Cache-Control': 'no-store, max-age=0' };
+const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80';
+
+/** Fields an agent may edit through `updateData`. */
+const EDITABLE_FIELDS = [
+  'title', 'category', 'price', 'originalPrice', 'condition', 'campus', 'campusName',
+  'location', 'image', 'description', 'verificationMethod', 'postedAt',
+] as const;
+
+function toPublic(item: CloudMarketplaceItem): CloudMarketplaceItem {
+  const { ownerLegalName, ownerPhone, ownerEmail, ownerPrivateAddress, ...rest } = item;
+  void ownerLegalName; void ownerPhone; void ownerEmail; void ownerPrivateAddress;
+  return rest as CloudMarketplaceItem;
 }
 
-function resolveRequestEmail(req: NextRequest, userEmail?: string | null): string {
-  let cleanEmail = (userEmail || '').trim().toLowerCase();
-  if (!cleanEmail) {
-    const clientCookie =
-      req.cookies.get('uninest_user_client')?.value ||
-      req.cookies.get('uninest_user_session')?.value;
-    if (clientCookie) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(clientCookie));
-        cleanEmail = (parsed?.email || '').trim().toLowerCase();
-      } catch {}
-    }
-    if (!cleanEmail) {
-      cleanEmail = (req.headers.get('x-uninest-agent-email') || '').trim().toLowerCase();
-    }
-  }
-  return cleanEmail;
+function refresh() {
+  try {
+    revalidatePath('/');
+    revalidatePath('/sold');
+    revalidatePath('/profile');
+  } catch {}
 }
 
+function kes(v: unknown) {
+  const s = String(v ?? '').trim();
+  return /^ksh/i.test(s) ? s : `Ksh ${s}`;
+}
+
+/**
+ * GET ?scope=public|agent&status=&campus=&category=
+ * Public: Live items (or Sold with status=sold). Agents (scope=agent): the review queue,
+ * including private seller details. Non-agents asking for scope=agent get the public view.
+ */
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const scope = searchParams.get('scope') || 'public';
-    const statusFilter = searchParams.get('status');
-    const campusFilter = searchParams.get('campus');
-    const categoryFilter = searchParams.get('category');
+    const params = new URL(req.url).searchParams;
+    const status = params.get('status');
+    const campus = params.get('campus');
+    const category = params.get('category');
+    const { agent } = await getSessionContext();
+    const agentView = params.get('scope') === 'agent' && Boolean(agent);
 
-    let isVerifiedAgentCaller = false;
-    if (scope === 'agent') {
-      const user = await getCurrentUser().catch(() => null);
-      const callerEmail = resolveRequestEmail(req, user?.email);
-      isVerifiedAgentCaller = VERIFIED_AGENT_EMAILS.includes(callerEmail);
-    }
+    const all = await listMarketplaceItems();
+    const removedRefs = all
+      .filter((i) => i.status === 'Sold' || i.status === 'Rejected')
+      .flatMap((i) => [String(i.id), i.listingRef].filter(Boolean));
 
-    const db = await getCloudDatabase(true);
-    const cloudItems = db.marketplace || [];
-
-    // Combine static catalog items with cloud items (avoiding duplicates)
-    const seenRefs = new Set<string>();
-    const seenIds = new Set<number>();
-    const combined: CloudMarketplaceItem[] = [];
-
-    // User-posted cloud items take precedence (newest first)
-    for (const item of cloudItems) {
-      if (item && item.id) {
-        seenIds.add(item.id);
-        if (item.listingRef) seenRefs.add(item.listingRef);
-        combined.push(item);
-      }
-    }
-
-    // Add static pre-seeded items if not already in cloud
-    for (const raw of MARKETPLACE_ITEMS) {
-      if (!seenIds.has(raw.id) && (!raw.listingRef || !seenRefs.has(raw.listingRef))) {
-        combined.push({
-          id: raw.id,
-          listingRef: raw.listingRef,
-          title: raw.title,
-          category: raw.category,
-          price: raw.price,
-          originalPrice: raw.originalPrice,
-          condition: raw.condition,
-          campus: raw.campus,
-          campusName: raw.campusName,
-          location: raw.location,
-          image: raw.image,
-          description: raw.description,
-          status: 'Live',
-          verifiedListing: true,
-          postedAt: raw.postedAt || 'Recently',
-          submittedAt: new Date(0).toISOString(),
-          assignedAgentName: raw.agentName || 'George Scourser',
-        });
-      }
-    }
-
-    // Collect all sold, rejected, or deleted item IDs and listingRefs so clients immediately purge them from localStorage
-    const removedRefsSet = new Set<string>(db.deletedMarketplaceRefs || []);
-    for (const item of combined) {
-      if (item.status === 'Sold' || item.status === 'Rejected') {
-        if (item.id != null) removedRefsSet.add(String(item.id));
-        if (item.listingRef) removedRefsSet.add(String(item.listingRef));
-      }
-    }
-
-    // If scope === 'agent', check agent access or return active items for verified portal
-    let filtered = combined;
-    if (scope !== 'agent') {
-      // Public visitors only see Live items (or Sold if explicitly requested for /sold archive)
-      if (statusFilter === 'sold') {
-        filtered = filtered.filter((i) => i.status === 'Sold');
-      } else {
-        filtered = filtered.filter((i) => i.status === 'Live' || !i.status);
-      }
-    } else if (statusFilter) {
-      filtered = filtered.filter((i) => i.status?.toLowerCase() === statusFilter.toLowerCase());
+    let items = all;
+    if (agentView) {
+      items = status
+        ? items.filter((i) => i.status?.toLowerCase() === status.toLowerCase())
+        : items.filter((i) => i.status !== 'Sold' && i.status !== 'Rejected');
     } else {
-      // Exclude Sold and Rejected items from active agent portal queues
-      filtered = filtered.filter((i) => i.status !== 'Sold' && i.status !== 'Rejected');
+      items = items.filter((i) => (status === 'sold' ? i.status === 'Sold' : i.status === 'Live'));
     }
+    if (campus && campus !== 'All') items = items.filter((i) => i.campus?.toLowerCase() === campus.toLowerCase());
+    if (category && category !== 'All') items = items.filter((i) => i.category?.toLowerCase() === category.toLowerCase());
 
-    if (campusFilter && campusFilter !== 'All') {
-      filtered = filtered.filter((i) => i.campus?.toLowerCase() === campusFilter.toLowerCase());
-    }
-
-    if (categoryFilter && categoryFilter !== 'All') {
-      filtered = filtered.filter((i) => i.category?.toLowerCase() === categoryFilter.toLowerCase());
-    }
-
-    const responseItems =
-      scope === 'agent' && isVerifiedAgentCaller
-        ? filtered
-        : filtered.map(toPublicMarketplaceItem);
-
-    return NextResponse.json({
-      success: true,
-      items: responseItems,
-      removedRefs: Array.from(removedRefsSet),
-      total: responseItems.length,
-      updatedAt: db.updatedAt || new Date().toISOString(),
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, max-age=0',
-      },
-    });
+    const out = agentView ? items : items.map(toPublic);
+    return NextResponse.json(
+      { success: true, items: out, removedRefs, total: out.length, updatedAt: new Date().toISOString() },
+      { headers: NO_STORE }
+    );
   } catch (err: any) {
     console.error('GET /api/marketplace error:', err);
-    return NextResponse.json(
-      { error: err?.message || 'Failed to fetch marketplace items' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err?.message || 'Failed to fetch marketplace items' }, { status: 500 });
   }
 }
 
+/** A signed-in student (or agent) lists an item. Agents' items go live immediately. */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    if (!body || !body.title || !body.price || !body.campus) {
-      return NextResponse.json(
-        { error: 'Missing required item fields: title, price, campus' },
-        { status: 400 }
-      );
+    const { user, agent } = await getSessionContext();
+    if (!user) return NextResponse.json({ error: 'Sign in to list an item.' }, { status: 401 });
+
+    const body = await req.json().catch(() => null);
+    if (!body?.title || !body?.price || !body?.campus) {
+      return NextResponse.json({ error: 'Missing required item fields: title, price, campus' }, { status: 400 });
     }
 
-    const itemId = body.id || Date.now();
-    const listingRef =
-      body.listingRef || `UN-VET-${Math.floor(1000 + Math.random() * 9000)}`;
+    const id = Date.now();
+    const listingRef = /^UN-[A-Z]{2,6}-[A-Z0-9]{3,10}$/.test(String(body.listingRef || ''))
+      ? String(body.listingRef)
+      : `UN-VET-${String(id).slice(-6)}`;
+    const assigned = await agentForCampus(body.campus);
 
-    const campusAgents: Record<string, { id: number; name: string }> = {
-      KU: { id: 1, name: 'George Scourser' },
-      JKUAT: { id: 2, name: 'Odero Carilus' },
-      UoN: { id: 1, name: 'George Scourser' },
-      Strathmore: { id: 2, name: 'Odero Carilus' },
-      USIU: { id: 1, name: 'George Scourser' },
-      Daystar: { id: 2, name: 'Odero Carilus' },
-      MKU: { id: 2, name: 'Odero Carilus' },
-      Moi: { id: 1, name: 'George Scourser' },
-      Egerton: { id: 2, name: 'Odero Carilus' },
-    };
+    let image = FALLBACK_IMAGE;
+    if (body.image) {
+      const [stored] = await normalizeMediaList(`marketplace/${id}`, [String(body.image)]).catch(() => []);
+      if (stored) image = stored;
+    }
 
-    const assignedAgent = campusAgents[body.campus] || { id: 1, name: 'George Scourser' };
-
-    // Check if the poster is a verified agent (via session, cookie, header, or ownerEmail)
-    const user = await getCurrentUser().catch(() => null);
-    const callerEmail = resolveRequestEmail(req, user?.email || body.ownerEmail);
-    const isPosterVerifiedAgent =
-      VERIFIED_AGENT_EMAILS.includes(callerEmail) ||
-      VERIFIED_AGENT_EMAILS.includes(String(body.ownerEmail || '').trim().toLowerCase());
-
-    const resolvedStatus = isPosterVerifiedAgent
-      ? 'Live'
-      : body.status || 'Pending Agent Verification';
-
-    const newItem: CloudMarketplaceItem = {
-      id: itemId,
+    const status: CloudMarketplaceItem['status'] = agent ? 'Live' : 'Pending Agent Verification';
+    const saved = await addCloudMarketplaceItem({
+      id,
       listingRef,
       title: String(body.title).trim(),
       category: String(body.category || 'General').trim(),
-      price: String(body.price).trim().startsWith('Ksh')
-        ? String(body.price).trim()
-        : `Ksh ${String(body.price).trim()}`,
-      originalPrice: body.originalPrice ? String(body.originalPrice).trim() : null,
+      price: kes(body.price),
+      originalPrice: body.originalPrice ? kes(body.originalPrice) : null,
       condition: String(body.condition || 'Gently Used').trim(),
       campus: String(body.campus).trim(),
-      campusName: body.campusName || String(body.campus).trim(),
+      campusName: String(body.campusName || body.campus).trim(),
       location: String(body.location || 'Campus Hub').trim(),
-      image:
-        body.image ||
-        'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80',
+      image,
       description: String(body.description || '').trim(),
-      verificationMethod: body.verificationMethod || 'Hostel Visit',
-      ownerLegalName: body.ownerLegalName || 'Confidential Student',
-      ownerPhone: body.ownerPhone || '',
-      ownerEmail: body.ownerEmail || callerEmail || '',
-      ownerPrivateAddress: body.ownerPrivateAddress || '',
-      assignedAgentId: assignedAgent.id,
-      assignedAgentName: assignedAgent.name,
+      verificationMethod: String(body.verificationMethod || 'Hostel Visit'),
+      ownerLegalName: String(body.ownerLegalName || user.name),
+      ownerPhone: String(body.ownerPhone || ''),
+      // Students always list as themselves; agents may list on a seller's behalf.
+      ownerEmail: agent ? String(body.ownerEmail || user.email) : user.email,
+      ownerPrivateAddress: String(body.ownerPrivateAddress || ''),
+      assignedAgentId: assigned.id,
+      assignedAgentName: assigned.name,
       submittedAt: new Date().toISOString(),
-      status: resolvedStatus,
-      verifiedListing: resolvedStatus === 'Live',
-      postedAt: body.postedAt || 'Just now',
-    };
-
-    const saved = await addCloudMarketplaceItem(newItem);
-
-    try {
-      revalidatePath('/', 'layout');
-    } catch {}
-
-    return NextResponse.json({
-      success: true,
-      item: saved,
-      listingRef: saved.listingRef,
+      status,
+      verifiedListing: status === 'Live',
+      postedAt: 'Just now',
     });
+
+    refresh();
+    return NextResponse.json({ success: true, item: saved, listingRef: saved.listingRef });
   } catch (err: any) {
     console.error('POST /api/marketplace error:', err);
-    return NextResponse.json(
-      { error: err?.message || 'Failed to submit marketplace item' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err?.message || 'Failed to submit marketplace item' }, { status: 500 });
   }
 }
 
+/** { listingRef | id, action: approve|reject|sold|schedule, updateData? } */
 export async function PATCH(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
-    let cleanEmail = (user?.email || '').trim().toLowerCase();
-    if (!cleanEmail) {
-      const clientCookie =
-        req.cookies.get('uninest_user_client')?.value ||
-        req.cookies.get('uninest_user_session')?.value;
-      if (clientCookie) {
-        try {
-          const parsed = JSON.parse(decodeURIComponent(clientCookie));
-          cleanEmail = (parsed?.email || '').trim().toLowerCase();
-        } catch {}
-      }
-      if (!cleanEmail) {
-        cleanEmail = (req.headers.get('x-uninest-agent-email') || '').trim().toLowerCase();
-      }
-    }
-    const isAgent = VERIFIED_AGENT_EMAILS.includes(cleanEmail);
+    const { user, agent } = await getSessionContext();
+    if (!user) return NextResponse.json({ error: 'Sign in first.' }, { status: 401 });
 
-    const body = await req.json();
-    const { listingRef, id, action, updateData } = body;
+    const body = await req.json().catch(() => null);
+    const refOrId = body?.listingRef || body?.id;
+    if (!refOrId) return NextResponse.json({ error: 'Missing listingRef or id' }, { status: 400 });
 
-    const refOrId = listingRef || id;
-    if (!refOrId) {
-      return NextResponse.json({ error: 'Missing listingRef or id' }, { status: 400 });
-    }
+    const existing = await getMarketplaceItem(refOrId);
+    if (!existing) return NextResponse.json({ error: 'Item not found' }, { status: 404 });
+    const isSeller = (existing.ownerEmail || '').toLowerCase() === user.email;
 
+    const action = String(body.action || '');
     let patch: Partial<CloudMarketplaceItem> = {};
 
-    if (action === 'approve') {
-      if (!isAgent) {
-        return NextResponse.json(
-          { error: 'Unauthorized: Only verified agents can approve listings' },
-          { status: 403 }
-        );
-      }
-      patch = {
-        status: 'Live',
-        verifiedListing: true,
-        postedAt: 'Just now',
-      };
-    } else if (action === 'reject') {
-      if (!isAgent) {
-        return NextResponse.json(
-          { error: 'Unauthorized: Only verified agents can reject listings' },
-          { status: 403 }
-        );
-      }
-      patch = {
-        status: 'Rejected',
-      };
-    } else if (action === 'sold') {
-      if (!isAgent) {
-        return NextResponse.json(
-          { error: 'Unauthorized: Only verified agents can mark items sold' },
-          { status: 403 }
-        );
-      }
-      patch = {
-        status: 'Sold',
-      };
+    if (action === 'approve' || action === 'reject' || action === 'sold') {
+      if (!agent) return NextResponse.json({ error: 'Only verified agents can do that.' }, { status: 403 });
+      patch =
+        action === 'approve'
+          ? { status: 'Live', verifiedListing: true, postedAt: 'Just now' }
+          : { status: action === 'reject' ? 'Rejected' : 'Sold' };
     } else if (action === 'schedule') {
-      patch = {
-        verificationMethod: updateData?.slot
-          ? `Hostel Visit: ${updateData.slot}`
-          : 'Hostel Visit Scheduled',
-      };
-    } else if (updateData) {
-      patch = updateData;
-    }
-
-    let updated = await updateCloudMarketplaceItem(refOrId, patch);
-    if (!updated) {
-      // Check if it's a pre-seeded static item or provided in itemData
-      const staticMatch =
-        MARKETPLACE_ITEMS.find(
-          (m) => String(m.id) === String(refOrId) || m.listingRef === String(refOrId)
-        ) || body.itemData;
-
-      if (staticMatch) {
-        const newItem: CloudMarketplaceItem = {
-          id: staticMatch.id || Date.now(),
-          listingRef: staticMatch.listingRef || `UN-MKT-${staticMatch.id || Date.now()}`,
-          title: staticMatch.title,
-          category: staticMatch.category || 'General',
-          price: staticMatch.price,
-          originalPrice: staticMatch.originalPrice,
-          condition: staticMatch.condition || 'Good',
-          campus: staticMatch.campus || 'General',
-          campusName: staticMatch.campusName || staticMatch.campus || 'Campus',
-          location: staticMatch.location || 'Campus Hub',
-          image:
-            staticMatch.image ||
-            'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80',
-          description: staticMatch.description || '',
-          status: (patch.status as any) || (action === 'sold' ? 'Sold' : 'Live'),
-          verifiedListing: true,
-          postedAt: staticMatch.postedAt || 'Recently',
-          submittedAt: new Date().toISOString(),
-          assignedAgentName: staticMatch.agentName || 'Verified UniNest Agent',
-        };
-        updated = await addCloudMarketplaceItem(newItem);
+      if (!agent && !isSeller) return NextResponse.json({ error: 'Only the seller or an agent can schedule this.' }, { status: 403 });
+      const slot = String(body.updateData?.slot || '').slice(0, 120);
+      patch = { verificationMethod: slot ? `Hostel Visit: ${slot}` : 'Hostel Visit Scheduled' };
+    } else if (body.updateData && typeof body.updateData === 'object') {
+      if (!agent) return NextResponse.json({ error: 'Only verified agents can edit listings.' }, { status: 403 });
+      for (const key of EDITABLE_FIELDS) {
+        if (key in body.updateData) (patch as any)[key] = body.updateData[key];
       }
+    } else {
+      return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
     }
 
-    if (!updated) {
-      return NextResponse.json({ error: 'Item not found in cloud store' }, { status: 404 });
-    }
-
-    try {
-      revalidatePath('/');
-      revalidatePath('/search');
-      revalidatePath('/sold');
-      revalidatePath('/', 'layout');
-    } catch {}
-
-    return NextResponse.json({
-      success: true,
-      item: updated,
-    });
+    const updated = await updateCloudMarketplaceItem(existing.id, patch);
+    refresh();
+    return NextResponse.json({ success: true, item: agent ? updated : updated && toPublic(updated) });
   } catch (err: any) {
     console.error('PATCH /api/marketplace error:', err);
-    return NextResponse.json(
-      { error: err?.message || 'Failed to update marketplace item' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err?.message || 'Failed to update marketplace item' }, { status: 500 });
   }
 }
 
+/** DELETE ?ref=… | ?id=… (verified agents only) */
 export async function DELETE(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
-    let cleanEmail = (user?.email || '').trim().toLowerCase();
-    if (!cleanEmail) {
-      const clientCookie =
-        req.cookies.get('uninest_user_client')?.value ||
-        req.cookies.get('uninest_user_session')?.value;
-      if (clientCookie) {
-        try {
-          const parsed = JSON.parse(decodeURIComponent(clientCookie));
-          cleanEmail = (parsed?.email || '').trim().toLowerCase();
-        } catch {}
-      }
-      if (!cleanEmail) {
-        cleanEmail = (req.headers.get('x-uninest-agent-email') || '').trim().toLowerCase();
-      }
-    }
-    if (!VERIFIED_AGENT_EMAILS.includes(cleanEmail)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-    }
-
-    const { searchParams } = new URL(req.url);
-    const refOrId = searchParams.get('ref') || searchParams.get('id');
-    if (!refOrId) {
-      return NextResponse.json({ error: 'Missing ref or id' }, { status: 400 });
-    }
-
+    const { agent } = await getSessionContext();
+    if (!agent) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    const params = new URL(req.url).searchParams;
+    const refOrId = params.get('ref') || params.get('id');
+    if (!refOrId) return NextResponse.json({ error: 'Missing ref or id' }, { status: 400 });
     const removed = await removeCloudMarketplaceItem(refOrId);
-    try {
-      revalidatePath('/');
-      revalidatePath('/search');
-      revalidatePath('/sold');
-      revalidatePath('/', 'layout');
-    } catch {}
+    refresh();
     return NextResponse.json({ success: removed });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message }, { status: 500 });

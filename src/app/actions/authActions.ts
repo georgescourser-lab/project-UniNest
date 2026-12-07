@@ -4,10 +4,15 @@ import { createClient } from '@/utils/supabase/server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { ensureUserInSupabase, normalizeUserUuid } from '@/lib/supabaseUsers'
-
-const SESSION_COOKIE_NAME = 'uninest_user_session'
-const CLIENT_COOKIE_NAME = 'uninest_user_client'
-const THIRTY_DAYS = 60 * 60 * 24 * 30
+import {
+  SESSION_COOKIE_NAME,
+  type SessionUser,
+  clearSessionCookies,
+  toSessionUser,
+  verifySession,
+  verifySupabaseAccessToken,
+  writeSessionCookies,
+} from '@/lib/session'
 
 const VERIFIED_AGENT_EMAILS = [
   'georgescourser@gmail.com',
@@ -19,43 +24,17 @@ export async function isVerifiedAgentEmail(email?: string | null): Promise<boole
   return VERIFIED_AGENT_EMAILS.includes(email.trim().toLowerCase())
 }
 
+/** Issue the signed session. Only call after Supabase Auth has verified the identity. */
 async function setSessionCookie(user: { id: string; email: string; name?: string }) {
   try {
     const cleanEmail = user.email.trim().toLowerCase()
-    const resolvedId = normalizeUserUuid(user.id, cleanEmail)
-    const displayName = user.name || cleanEmail.split('@')[0]
-
-    // Ensure every user who signs up or signs in is registered in Supabase (auth.users & public.users)
-    await ensureUserInSupabase({
-      id: resolvedId,
+    const sessionUser: SessionUser = {
+      id: normalizeUserUuid(user.id, cleanEmail),
       email: cleanEmail,
-      name: displayName,
-    }).catch(() => {})
-
-    const cookieStore = await cookies()
-    const payload = {
-      id: resolvedId,
-      email: cleanEmail,
-      name: displayName,
-      createdAt: Date.now()
+      name: user.name || cleanEmail.split('@')[0],
     }
-    const encodedPayload = encodeURIComponent(JSON.stringify(payload))
-    // 1. Secure httpOnly session cookie for server components & actions
-    cookieStore.set(SESSION_COOKIE_NAME, encodedPayload, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: THIRTY_DAYS,
-    })
-    // 2. Client-accessible session cookie for client scripts (FavoriteButton, js/auth.js, etc.)
-    cookieStore.set(CLIENT_COOKIE_NAME, encodedPayload, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: THIRTY_DAYS,
-    })
+    await ensureUserInSupabase(sessionUser).catch(() => {})
+    writeSessionCookies(await cookies(), sessionUser)
   } catch (err) {
     console.error('Failed to set session cookie:', err)
   }
@@ -63,17 +42,21 @@ async function setSessionCookie(user: { id: string; email: string; name?: string
 
 async function clearSessionCookie() {
   try {
-    const cookieStore = await cookies()
-    cookieStore.delete(SESSION_COOKIE_NAME)
-    cookieStore.delete(CLIENT_COOKIE_NAME)
+    clearSessionCookies(await cookies())
   } catch (err) {
     console.error('Failed to clear session cookie:', err)
   }
 }
 
-export async function syncUserSession(user: { id: string; email: string; name?: string }) {
-  await setSessionCookie(user)
-  return { success: true }
+/**
+ * Turn a browser-side Supabase session into a server session.
+ * The access token is verified with Supabase Auth; a bare user object is not accepted.
+ */
+export async function syncUserSession(input: { accessToken?: string | null } & Record<string, unknown>) {
+  const verified = await verifySupabaseAccessToken(input?.accessToken)
+  if (!verified) return { success: false, error: 'Session could not be verified.' }
+  await setSessionCookie(verified)
+  return { success: true, user: verified }
 }
 
 export async function clearUserSession() {
@@ -82,40 +65,31 @@ export async function clearUserSession() {
 }
 
 export async function getCurrentUser() {
-  // 1. Check unified persistent cookie first (synced across Google OAuth & SSR)
+  // 1. Signed UniNest session (issued only after Supabase verified the identity)
   try {
     const cookieStore = await cookies()
-    const rawCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value || cookieStore.get(CLIENT_COOKIE_NAME)?.value
-    if (rawCookie) {
-      const parsed = JSON.parse(decodeURIComponent(rawCookie))
-      if (parsed?.id && parsed?.email) {
-        const cleanEmail = String(parsed.email).trim().toLowerCase()
-        const resolvedId = normalizeUserUuid(parsed.id, cleanEmail)
-        return {
-          id: resolvedId,
-          email: cleanEmail,
-          name: parsed.name || cleanEmail.split('@')[0],
-          user_metadata: {
-            full_name: parsed.name || cleanEmail.split('@')[0],
-            display_name: parsed.name || cleanEmail.split('@')[0]
-          }
-        } as any
-      }
+    const session = verifySession(cookieStore.get(SESSION_COOKIE_NAME)?.value)
+    if (session) {
+      return {
+        id: session.id,
+        email: session.email,
+        name: session.name || session.email.split('@')[0],
+        user_metadata: { full_name: session.name, display_name: session.name },
+      } as any
     }
-  } catch (e) {
-    // Parse error, continue to Supabase server client
-  }
+  } catch {}
 
-  // 2. Fallback to Supabase server client
+  // 2. Supabase SSR session cookies (verified against Supabase Auth)
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (user) {
-      return user
+      const sessionUser = toSessionUser(user)
+      if (sessionUser) {
+        return { ...user, id: sessionUser.id, email: sessionUser.email, name: sessionUser.name } as any
+      }
     }
-  } catch (e) {
-    // Ignore
-  }
+  } catch {}
 
   return null
 }

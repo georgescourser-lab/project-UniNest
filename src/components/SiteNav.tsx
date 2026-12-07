@@ -1,22 +1,19 @@
-import Link from 'next/link';
 import NavLinks from './NavLinks';
 import { getCurrentUser, isVerifiedAgentEmail } from '@/app/actions/authActions';
 import MobileMenuCloser from './MobileMenuCloser';
 import SiteNavClient from './SiteNavClient';
+import Logo from './Logo';
 
 export default async function SiteNav() {
   const sessionUser = await getCurrentUser();
   const isVerifiedAgent = await isVerifiedAgentEmail(sessionUser?.email);
 
   return (
-    <nav className="navbar">
+    <nav className="navbar" aria-label="Main">
       <MobileMenuCloser />
       <div className="container nav-container">
-        <input id="site-nav-toggle" className="nav-toggle" type="checkbox" />
-        <Link href="/" className="logo">
-          <img src="/images/logo.jpg" alt="UniNest Logo" style={{ height: '24px', width: 'auto', borderRadius: '4px' }} />
-          UniNest
-        </Link>
+        <input id="site-nav-toggle" className="nav-toggle" type="checkbox" tabIndex={-1} aria-hidden />
+        <Logo />
         <button
           type="button"
           className="mobile-menu-btn"
@@ -24,12 +21,8 @@ export default async function SiteNav() {
           aria-controls="site-navigation"
           aria-expanded="false"
         >
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="3" y1="12" x2="21" y2="12"></line>
-            <line x1="3" y1="6" x2="21" y2="6"></line>
-            <line x1="3" y1="18" x2="21" y2="18"></line>
-          </svg>
+          <span className="bar" />
+          <span className="bar" />
         </button>
         <div id="site-navigation" className="nav-menu">
           <NavLinks isLoggedIn={!!sessionUser} isAdmin={isVerifiedAgent} />

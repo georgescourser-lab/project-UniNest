@@ -4,9 +4,9 @@ import FavoriteButton from '@/components/FavoriteButton';
 import { redirect } from 'next/navigation';
 import { deleteProperty, getPropertyById, markPropertyAsSold } from '@/app/actions/propertyActions';
 import { getCurrentUser } from '@/app/actions/authActions';
-import { FALLBACK_PROPERTIES } from '@/data/fallbackProperties';
-
 import { getFavorites } from '@/app/actions/favoriteActions';
+import { PinMark } from '@/components/Logo';
+import { ArrowLeft, Check, MapPin, Shield } from '@/components/Icons';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,141 +31,180 @@ export default async function PropertyDetailPage({ params }: PageProps) {
   const verifiedAgentEmails = ['georgescourser@gmail.com', 'oderocarilus@gmail.com'];
   const isAdmin = user ? verifiedAgentEmails.includes((user.email || '').trim().toLowerCase()) : false;
 
-  let property = propertyData;
+  const property = propertyData;
+
   if (!property) {
-    property = FALLBACK_PROPERTIES.find(p => p.id === parseInt(id));
+    return (
+      <div className="nf">
+        <div>
+          <PinMark className="empty-pin" />
+          <span className="eyebrow" style={{ marginTop: '1.5rem' }}>Listing unavailable</span>
+          <h1 className="h1" style={{ margin: '1rem 0' }}>This home has moved on.</h1>
+          <p className="lead" style={{ margin: '0 auto 2rem' }}>It may have been taken, or the link is incorrect. Plenty more verified homes are waiting.</p>
+          <Link href="/search" className="btn btn-primary btn-lg">Browse available homes</Link>
+        </div>
+      </div>
+    );
   }
 
-  if (!property) return <div className="container" style={{paddingTop: '120px'}}>Property not found</div>;
-
-
+  const videos: string[] = property.videos || [];
+  const images: string[] = property.images && property.images.length > 0
+    ? property.images
+    : [property.image || '/images/property-2.svg'];
+  const media = [
+    ...images.map((src) => ({ kind: 'img' as const, src })),
+    ...videos.map((src) => ({ kind: 'video' as const, src })),
+  ];
+  const shown = media.slice(0, 5);
+  const extra = media.length - shown.length;
 
   return (
     <div className="property-detail-layout container">
-      <Link href="/search" className="btn btn-secondary" style={{ marginBottom: '1rem' }}>&larr; Back to Search</Link>
-      <div className="property-img-carousel" style={{ position: 'relative' }}>
-        <FavoriteButton propertyId={property.id} userId={user?.id} initialIsFavorite={isFavorite} />
-        {property.videos && property.videos.length > 0 && property.videos.map((vid: string, idx: number) => (
-          <video key={`vid-${idx}`} src={vid} controls style={{width: '100%', maxHeight: '500px', objectFit: 'contain', backgroundColor: 'black', borderRadius: '8px'}} />
-        ))}
-        {property.images && property.images.length > 0 ? (
-           property.images.map((img: string, idx: number) => (
-             <img key={`img-${idx}`} src={img} alt={`${property.title} - ${idx}`} />
-           ))
-        ) : (
-           (!property.videos || property.videos.length === 0) && <img src={property.image || '/images/property-2.svg'} alt={property.title || 'Property'} />
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <Link href="/search" className="row" style={{ gap: '0.35rem' }}><ArrowLeft size={14} /> All homes</Link>
+        <span>/</span>
+        <span>{property.location}</span>
+      </nav>
+
+      <header className="detail-hero">
+        <div>
+          <span className="eyebrow keep">{property.type} · Ref {property.id.toString().padStart(4, '0')}</span>
+          <h1 className="h1">{property.title}</h1>
+          <div className="detail-meta">
+            <span className="badge"><MapPin size={13} /> {property.location}</span>
+            {property.distance ? <span className="badge">{property.distance}</span> : null}
+            <span className="badge badge-green">Available now</span>
+          </div>
+        </div>
+        <div className="detail-price">
+          {property.rent}
+          <small>per month</small>
+        </div>
+      </header>
+
+      <div className="gallery" data-count={Math.min(shown.length, 5)}>
+        {shown.map((m, idx) =>
+          m.kind === 'img' ? (
+            <a key={`m-${idx}`} href={m.src} target="_blank" rel="noopener noreferrer" className="gallery-item" data-cursor="view" data-cursor-label="Zoom">
+              <img src={m.src} alt={`${property.title} — photo ${idx + 1}`} loading={idx === 0 ? 'eager' : 'lazy'} />
+            </a>
+          ) : (
+            <div key={`m-${idx}`} className="gallery-item">
+              <video src={m.src} controls preload="metadata" />
+            </div>
+          )
         )}
+        <FavoriteButton propertyId={property.id} userId={user?.id} initialIsFavorite={isFavorite} className="on-detail" />
+        {extra > 0 ? <a href="#media" className="btn btn-light btn-sm gallery-more">+{extra} more</a> : null}
       </div>
 
       <div className="detail-content">
         <div className="detail-main">
-          <h1>{property.title}</h1>
-          <div className="detail-meta">
-            <span>{property.type}</span>
-            <span>{property.location}</span>
-            <span>{property.distance}</span>
-          </div>
+          <section className="detail-section">
+            <span className="eyebrow">About this home</span>
+            <p className="prose" style={{ marginTop: '1.25rem' }}>{property.description || 'Details coming soon from the listing agent.'}</p>
+          </section>
 
-          <div className="detail-section">
-            <h3>Description</h3>
-            <p className="text-muted">{property.description}</p>
-          </div>
-
-          {(property.images && property.images.length > 0 || property.videos && property.videos.length > 0) && (
-            <div className="detail-section media-gallery-section" style={{ marginTop: '2rem' }}>
-              <h3>Media Gallery</h3>
-              
-              {property.videos && property.videos.length > 0 && (
-                <div className="videos-container" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem' }}>
-                  <h4 style={{ fontSize: '1.1rem', color: 'var(--text-muted)' }}>Video Tours</h4>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-                    {property.videos.map((vid: string, idx: number) => (
-                      <video key={idx} controls style={{ width: '100%', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
-                        <source src={vid} />
-                        Your browser does not support the video tag.
-                      </video>
-                    ))}
+          {property.amenities && property.amenities.length > 0 && (
+            <section className="detail-section">
+              <h3>What&apos;s included</h3>
+              <div className="amenities-grid">
+                {property.amenities.map((amenity: string, i: number) => (
+                  <div key={i} className="amenity" data-reveal style={{ ['--d' as any]: i * 40 }}>
+                    <span className="tick"><Check size={12} /></span>
+                    {amenity}
                   </div>
-                </div>
-              )}
+                ))}
+              </div>
+            </section>
+          )}
 
-              {property.images && property.images.length > 0 && (
-                <div className="images-container" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '1rem' }}>
-                  {property.images.map((img: string, idx: number) => (
-                    <img key={idx} src={img} alt={`${property.title} - image ${idx + 1}`} style={{ width: '100%', height: '150px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+          {(images.length > 1 || videos.length > 0) && (
+            <section id="media" className="detail-section">
+              <h3>Media gallery</h3>
+              {videos.length > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                  {videos.map((vid: string, idx: number) => (
+                    <video key={idx} controls preload="metadata" style={{ width: '100%', borderRadius: 'var(--r-md)', background: 'var(--night)' }}>
+                      <source src={vid} />
+                      Your browser does not support the video tag.
+                    </video>
                   ))}
                 </div>
               )}
-            </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0.5rem' }}>
+                {images.map((img: string, idx: number) => (
+                  <a key={idx} href={img} target="_blank" rel="noopener noreferrer" className="gallery-item" style={{ aspectRatio: '1', borderRadius: 'var(--r-sm)' }}>
+                    <img src={img} alt={`${property.title} — image ${idx + 1}`} loading="lazy" />
+                  </a>
+                ))}
+              </div>
+            </section>
           )}
 
-          <div className="detail-section" style={{ marginTop: '2rem' }}>
-            <h3>Amenities</h3>
-            <div className="amenities-grid">
-              {property.amenities && property.amenities.map((amenity: string, i: number) => (
-                <div key={i} className="amenity">✔️ {amenity}</div>
-              ))}
-            </div>
-          </div>
-
-          <div className="detail-section" style={{ marginTop: '3rem', paddingTop: '2rem', borderTop: '1px solid #eee' }}>
-            <h3 style={{ fontSize: '0.9rem', textTransform: 'uppercase', color: 'var(--color-primary)', letterSpacing: '1px', marginBottom: '1.5rem' }}>1 Available Unit</h3>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', backgroundColor: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
-              <div style={{ display: 'flex', gap: '2rem', alignItems: 'center' }}>
-                <span style={{ fontWeight: 'bold' }}>{property.id.toString().padStart(4, '0')}</span>
-                <span className="text-muted">Available Now</span>
+          <section className="detail-section">
+            <span className="eyebrow keep">1 available unit</span>
+            <div className="unit-row" style={{ marginTop: '1.25rem' }}>
+              <div className="row" style={{ gap: '1.5rem' }}>
+                <span className="unit-id">UNIT {property.id.toString().padStart(4, '0')}</span>
+                <span className="status-dot">Available now</span>
               </div>
-              <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center' }}>
-                <span style={{ fontWeight: 'bold', fontSize: '1.1rem' }}>{property.rent}/mo</span>
-                <a 
-                  href="#inquiry-section" 
-                  className="btn btn-primary" 
-                  style={{ borderRadius: '24px', display: 'inline-block', textDecoration: 'none', color: '#fff' }}
-                >
-                  Request Viewing
-                </a>
+              <div className="row" style={{ gap: '1.25rem' }}>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.3rem', letterSpacing: '-0.03em' }}>{/\/\s*(mo|month)/i.test(String(property.rent)) ? property.rent : `${property.rent}/mo`}</strong>
+                <a href="#inquiry-section" className="btn btn-primary btn-sm">Request viewing</a>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Agent Accompanied Viewing & Handover Guarantee */}
-          <div className="detail-section" style={{ marginTop: '2.5rem', padding: '1.5rem', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-            <h3 style={{ fontSize: '1.2rem', marginBottom: '0.5rem', color: '#0f172a' }}>🔒 Verified Agent Accompaniment Guarantee</h3>
-            <p style={{ fontSize: '0.9rem', color: '#64748b', lineHeight: 1.6, margin: 0 }}>
-              To protect students from rental scams and deposit theft, all viewings and lease handovers are arranged and attended by an authorized UniNest agent. Landlord direct contacts and tenant inquiries are protected under our privacy shield.
-            </p>
-          </div>
+          <section className="detail-section">
+            <div className="guarantee">
+              <span className="shield"><Shield size={24} /></span>
+              <div>
+                <h3 className="h4">Verified agent accompaniment guarantee</h3>
+                <p>
+                  To protect students from rental scams and deposit theft, all viewings and lease handovers are arranged and attended by an authorized UniNest agent. Landlord direct contacts and tenant inquiries are protected under our privacy shield.
+                </p>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <aside id="inquiry-section">
-          <div className="agent-contact-card">
-            <h3 style={{fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '0.5rem'}}>{property.rent}<span>/mo</span></h3>
-            
-            {property.agents && (
-              <>
-                <img src={property.agents.image || '/images/agent-1.svg'} alt={property.agents.name || 'Agent'} style={{ width: '85px', height: '85px', borderRadius: '50%', objectFit: 'cover', margin: '0 auto 0.75rem auto', border: '3px solid var(--color-primary)' }} />
-                <h4 style={{ fontSize: '1.25rem', marginBottom: '0.25rem' }}>{property.agents.name}</h4>
-                <div style={{ color: '#2563eb', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.5rem' }}>Authorized UniNest Campus Partner</div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1rem' }}>{property.agents.listings_count} Active Verified Listings</div>
-              </>
-            )}
+        <aside id="inquiry-section" aria-label="Book a viewing">
+          <div className="booking-card">
+            <div className="booking-head">
+              {property.agents ? (
+                <div className="booking-agent">
+                  <img src={property.agents.image || '/images/agent-1.svg'} alt={property.agents.name || 'Agent'} />
+                  <div>
+                    <strong>{property.agents.name}</strong>
+                    <span>Authorized UniNest campus partner · {property.agents.listings_count} listings</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="booking-agent">
+                  <PinMark className="logo-mark" />
+                  <div>
+                    <strong>UniNest verified agent</strong>
+                    <span>Assigned on confirmation</span>
+                  </div>
+                </div>
+              )}
+            </div>
 
-            {/* Agent-Controlled Appointment Request Form */}
-            <PropertyInquiryForm propertyId={property.id} propertyTitle={property.title || 'Property'} user={user} />
+            <div className="booking-body">
+              <PropertyInquiryForm propertyId={property.id} propertyTitle={property.title || 'Property'} user={user} />
+            </div>
 
             {isAdmin && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '1.5rem' }}>
+              <div className="admin-tools">
+                <span className="eyebrow">Agent tools</span>
                 <form action={async () => {
                   'use server';
                   const res = await markPropertyAsSold(property.id);
                   if (res?.success) redirect('/sold');
                 }}>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    style={{ backgroundColor: '#16a34a', color: 'white', width: '100%', borderColor: '#16a34a', fontWeight: 600 }}
-                  >
-                    ✓ Mark House as Sold / Taken
+                  <button type="submit" className="btn btn-success btn-block">
+                    <Check size={16} /> Mark house as sold / taken
                   </button>
                 </form>
 
@@ -174,7 +213,7 @@ export default async function PropertyDetailPage({ params }: PageProps) {
                   const res = await deleteProperty(property.id);
                   if (res?.success) redirect('/search');
                 }}>
-                  <button type="submit" className="btn btn-secondary" style={{backgroundColor: '#ef4444', color: 'white', width: '100%', borderColor: '#ef4444'}}>Delete Property</button>
+                  <button type="submit" className="btn btn-danger btn-block">Delete property</button>
                 </form>
               </div>
             )}

@@ -1,11 +1,21 @@
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
 import { RESET_EPOCH_ID } from './constants';
 
+/**
+ * UniNest data layer — one row per record in Supabase Postgres.
+ *
+ *   public.properties        houses (is_sold = true → sold archive)
+ *   public.marketplace_items  student marketplace items (private seller details in private_data)
+ *   public.inquiries          viewing / purchase requests
+ *
+ * All access is server-side with the service role, so RLS can stay locked for the public
+ * anon key. Uses HTTPS (PostgREST), which works the same locally and on serverless hosts.
+ */
+
 export { RESET_EPOCH_ID };
-const SYSTEM_STATE_ROW_ID = 1;
-const SYSTEM_STATE_REF = '__UNINEST_CLOUD_STATE__';
+
+/** Legacy JSON-blob row from the old store; ignored and never written. */
+const LEGACY_STATE_REF = '__UNINEST_CLOUD_STATE__';
 
 export interface CloudProperty {
   id: number;
@@ -22,7 +32,9 @@ export interface CloudProperty {
   description?: string;
   agents?: any;
   created_at?: string;
+  sold_at?: string | null;
   is_sold?: boolean;
+  campus?: string | null;
 }
 
 export interface CloudMarketplaceItem {
@@ -49,11 +61,13 @@ export interface CloudMarketplaceItem {
   status: 'Pending Agent Verification' | 'Live' | 'Sold' | 'Rejected';
   verifiedListing?: boolean;
   postedAt?: string;
+  updatedAt?: string;
 }
 
 export interface CloudInquiry {
   refCode: string;
   createdAt: string;
+  kind?: 'property' | 'marketplace';
   itemId?: number;
   itemTitle: string;
   itemPrice: string;
@@ -69,955 +83,400 @@ export interface CloudInquiry {
   agentName: string;
   agentNotes?: string;
   dealUpdate?: string;
+  userId?: string;
 }
 
 export interface CloudDatabase {
   properties: CloudProperty[];
-  soldProperties?: CloudProperty[];
+  soldProperties: CloudProperty[];
   marketplace: CloudMarketplaceItem[];
   inquiries: CloudInquiry[];
-  deletedPropertyIds?: number[];
-  deletedMarketplaceRefs?: string[];
-  resetEpoch?: number;
-  updatedAt?: string;
+  deletedPropertyIds: number[];
+  deletedMarketplaceRefs: string[];
+  resetEpoch: number;
+  updatedAt: string;
 }
 
-const STORE_BROADCAST_ID = '52b03fe2-60c7-497b-a552-7854c8bb11c1';
-const STORE_BROADCAST_NAME = 'uninest_live_cloud_store_v1';
-const AUDIENCE_ID = '55c809d4-043e-4917-bc4d-479d5e2f9dd0';
+// ---------------------------------------------------------------------------------------
+// Client
+// ---------------------------------------------------------------------------------------
 
 declare global {
   // eslint-disable-next-line no-var
-  var __uninestLiveCloudDb: CloudDatabase | undefined;
+  var __uninestDb: SupabaseClient | undefined;
   // eslint-disable-next-line no-var
-  var __uninestLiveCloudDbTimestamp: number | undefined;
-  // eslint-disable-next-line no-var
-  var __uninestStoreBroadcastId: string | undefined;
-  // eslint-disable-next-line no-var
-  var __uninestInFlightCloudFetch: Promise<CloudDatabase | null> | undefined;
-  // eslint-disable-next-line no-var
-  var __uninestPgPool: any;
-  // eslint-disable-next-line no-var
-  var __uninestPgPoolFailedAt: number | undefined;
-  // eslint-disable-next-line no-var
-  var __uninestPgEpochCleaned: boolean | undefined;
+  var __uninestSnapshot: { at: number; db: CloudDatabase } | undefined;
 }
 
-/**
- * Dynamically loads `pg.Pool` at runtime without static import so Next.js 16
- * Turbopack on Windows/OneDrive never creates a broken NTFS junction point,
- * while Vercel serverless functions use `process.env.DATABASE_URL` natively.
- */
-function getPgPool(): any {
-  if (!process.env.DATABASE_URL) return null;
-  if (
-    globalThis.__uninestPgPoolFailedAt &&
-    Date.now() - globalThis.__uninestPgPoolFailedAt < 60000
-  ) {
-    return null;
+export function db(): SupabaseClient {
+  if (globalThis.__uninestDb) return globalThis.__uninestDb;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+  if (!url || !key) {
+    throw new Error('Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to use the UniNest database.');
   }
-  if (!globalThis.__uninestPgPool) {
-    try {
-      const dynamicRequire = eval('require');
-      const pgMod = dynamicRequire('pg');
-      const PoolClass = pgMod?.Pool || pgMod?.default?.Pool;
-      if (!PoolClass) return null;
-      globalThis.__uninestPgPool = new PoolClass({
-        connectionString: process.env.DATABASE_URL,
-        max: 3,
-        idleTimeoutMillis: 15000,
-        connectionTimeoutMillis: 2000,
-      });
-    } catch {
-      globalThis.__uninestPgPoolFailedAt = Date.now();
-      return null;
-    }
-  }
-  return globalThis.__uninestPgPool;
-}
-
-function getResendKey(): string {
-  const fromEnv = (
-    process.env.RESEND_API_KEY ||
-    process.env.SUPABASE_AUTH_SMTP_PASS ||
-    process.env['resend-api'] ||
-    ''
-  )
-    .trim()
-    .replace(/^["']|["']$/g, '');
-
-  if (fromEnv && fromEnv.startsWith('re_')) {
-    return fromEnv;
-  }
-
-  const envFiles = ['.env.local', '.env'];
-  for (const fileName of envFiles) {
-    try {
-      const envPath = path.join(process.cwd(), fileName);
-      if (fs.existsSync(envPath)) {
-        const content = fs.readFileSync(envPath, 'utf8');
-        const match = content.match(
-          /^\s*(?:RESEND_API_KEY|SUPABASE_AUTH_SMTP_PASS)\s*=\s*["']?([^"'\r\n#]+)["']?/m
-        );
-        if (match && match[1]) {
-          const key = match[1].trim();
-          if (key.startsWith('re_')) {
-            process.env.RESEND_API_KEY = key;
-            return key;
-          }
-        }
-      }
-    } catch {}
-  }
-
-  return '';
-}
-
-function createEmptyDb(): CloudDatabase {
-  return {
-    properties: [],
-    soldProperties: [],
-    marketplace: [],
-    inquiries: [],
-    deletedPropertyIds: [],
-    deletedMarketplaceRefs: [],
-    resetEpoch: RESET_EPOCH_ID,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
-function splitMarketplaceItem(item: CloudMarketplaceItem) {
-  const {
-    ownerLegalName,
-    ownerPhone,
-    ownerEmail,
-    ownerPrivateAddress,
-    ...publicData
-  } = item;
-
-  return {
-    publicData,
-    privateData: {
-      ownerLegalName: ownerLegalName || '',
-      ownerPhone: ownerPhone || '',
-      ownerEmail: ownerEmail || '',
-      ownerPrivateAddress: ownerPrivateAddress || '',
-    },
-  };
-}
-
-function sanitizeDb(raw: any): CloudDatabase | null {
-  if (!raw || typeof raw !== 'object') return null;
-
-  // Discard any snapshot from an older reset epoch (clears old posts, sold items, inquiries, tombstones)
-  if (Number(raw.resetEpoch || 0) < RESET_EPOCH_ID) {
-    return createEmptyDb();
-  }
-
-  const deletedPropIds = new Set<number>(
-    Array.isArray(raw.deletedPropertyIds)
-      ? raw.deletedPropertyIds.map((id: any) => Number(id)).filter((n: number) => !isNaN(n))
-      : []
-  );
-  const deletedMktRefs = new Set<string>(
-    Array.isArray(raw.deletedMarketplaceRefs)
-      ? raw.deletedMarketplaceRefs.map((r: any) => String(r).trim()).filter(Boolean)
-      : []
-  );
-
-  const properties: CloudProperty[] = Array.isArray(raw.properties)
-    ? raw.properties.filter((p: any) => {
-        if (!p || typeof p.id !== 'number') return false;
-        if (p.id < RESET_EPOCH_ID) return false;
-        if (p.is_sold) return false;
-        if (deletedPropIds.has(Number(p.id))) return false;
-        return true;
-      })
-    : [];
-
-  const soldProperties: CloudProperty[] = [
-    ...(Array.isArray(raw.soldProperties) ? raw.soldProperties : []),
-    ...(Array.isArray(raw.properties) ? raw.properties.filter((p: any) => p && p.is_sold) : []),
-  ].filter((p: any) => p && typeof p.id === 'number' && p.id >= RESET_EPOCH_ID);
-
-  const marketplace: CloudMarketplaceItem[] = Array.isArray(raw.marketplace)
-    ? raw.marketplace.filter((m: any) => {
-        if (!m || !m.id) return false;
-        if (Number(m.id) < RESET_EPOCH_ID) return false;
-        if (deletedMktRefs.has(String(m.id))) return false;
-        if (m.listingRef && deletedMktRefs.has(String(m.listingRef))) return false;
-        return true;
-      })
-    : [];
-
-  const inquiries: CloudInquiry[] = Array.isArray(raw.inquiries)
-    ? raw.inquiries.filter((i: any) => i && i.refCode)
-    : [];
-
-  return {
-    properties,
-    soldProperties,
-    marketplace,
-    inquiries,
-    deletedPropertyIds: Array.from(deletedPropIds),
-    deletedMarketplaceRefs: Array.from(deletedMktRefs),
-    resetEpoch: RESET_EPOCH_ID,
-    updatedAt: raw.updatedAt || new Date().toISOString(),
-  };
-}
-
-function mergeDatabases(...sources: (CloudDatabase | null | undefined)[]): CloudDatabase {
-  const valid = sources.map(sanitizeDb).filter(Boolean) as CloudDatabase[];
-  if (valid.length === 0) return createEmptyDb();
-
-  const deletedPropIds = new Set<number>();
-  const deletedMktRefs = new Set<string>();
-
-  for (const src of valid) {
-    (src.deletedPropertyIds || []).forEach((id) => deletedPropIds.add(Number(id)));
-    (src.deletedMarketplaceRefs || []).forEach((ref) => deletedMktRefs.add(String(ref)));
-  }
-
-  const sortedSources = [...valid].sort((a, b) => {
-    const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-    const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-    return tB - tA;
+  globalThis.__uninestDb = createSupabaseClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }) },
   });
+  return globalThis.__uninestDb;
+}
 
-  const soldPropMap = new Map<number, CloudProperty>();
-  for (const src of sortedSources) {
-    for (const sp of src.soldProperties || []) {
-      const id = Number(sp.id);
-      if (id < RESET_EPOCH_ID) continue;
-      deletedPropIds.add(id);
-      if (!soldPropMap.has(id)) {
-        soldPropMap.set(id, { ...sp, is_sold: true });
-      }
-    }
-  }
+function invalidate() {
+  globalThis.__uninestSnapshot = undefined;
+}
 
-  const propMap = new Map<number, CloudProperty>();
-  for (const src of sortedSources) {
-    for (const p of src.properties || []) {
-      const id = Number(p.id);
-      if (id < RESET_EPOCH_ID) continue;
-      if (p.is_sold) {
-        deletedPropIds.add(id);
-        if (!soldPropMap.has(id)) soldPropMap.set(id, { ...p, is_sold: true });
-        continue;
-      }
-      if (deletedPropIds.has(id)) continue;
-      const existing = propMap.get(id);
-      if (!existing) {
-        propMap.set(id, p);
-      } else {
-        const bestImages =
-          Array.isArray(existing.images) && existing.images.length > 0
-            ? existing.images
-            : Array.isArray(p.images)
-            ? p.images
-            : [];
-        propMap.set(id, {
-          ...p,
-          ...existing,
-          is_sold: false,
-          image: existing.image || p.image || bestImages[0] || null,
-          images: bestImages,
-        });
-      }
-    }
-  }
+function fail(context: string, error: { message: string } | null): never {
+  throw new Error(`${context}: ${error?.message || 'unknown database error'}`);
+}
 
-  const mktMap = new Map<string, CloudMarketplaceItem>();
-  const statusRank: Record<string, number> = {
-    Sold: 4,
-    Rejected: 3,
-    Live: 2,
-    'Pending Agent Verification': 1,
-  };
+// ---------------------------------------------------------------------------------------
+// Row mappers
+// ---------------------------------------------------------------------------------------
 
-  for (const src of sortedSources) {
-    for (const m of src.marketplace || []) {
-      const idNum = Number(m.id);
-      const refKey = m.listingRef || String(m.id);
-      if (idNum < RESET_EPOCH_ID) continue;
-      if (deletedMktRefs.has(String(m.id)) || (m.listingRef && deletedMktRefs.has(m.listingRef))) {
-        continue;
-      }
-      const existing = mktMap.get(refKey);
-      if (!existing) {
-        mktMap.set(refKey, m);
-      } else {
-        const rankExisting = statusRank[existing.status] || 0;
-        const rankIncoming = statusRank[m.status] || 0;
-        const winner = rankIncoming > rankExisting ? { ...existing, ...m } : { ...m, ...existing };
-        // Preserve private seller fields if present on either copy
-        if (!winner.ownerPhone && (existing.ownerPhone || m.ownerPhone)) {
-          winner.ownerPhone = existing.ownerPhone || m.ownerPhone;
-        }
-        if (!winner.ownerLegalName && (existing.ownerLegalName || m.ownerLegalName)) {
-          winner.ownerLegalName = existing.ownerLegalName || m.ownerLegalName;
-        }
-        if (!winner.ownerEmail && (existing.ownerEmail || m.ownerEmail)) {
-          winner.ownerEmail = existing.ownerEmail || m.ownerEmail;
-        }
-        if (!winner.ownerPrivateAddress && (existing.ownerPrivateAddress || m.ownerPrivateAddress)) {
-          winner.ownerPrivateAddress = existing.ownerPrivateAddress || m.ownerPrivateAddress;
-        }
-        mktMap.set(refKey, winner);
-      }
-    }
-  }
+const PROPERTY_SELECT = '*, agents(*)';
 
-  const inqMap = new Map<string, CloudInquiry>();
-  for (const src of sortedSources) {
-    for (const inq of src.inquiries || []) {
-      if (!inq || !inq.refCode) continue;
-      const key = inq.refCode.trim().toUpperCase();
-      if (!inqMap.has(key)) {
-        inqMap.set(key, inq);
-      }
-    }
-  }
-
+function toProperty(row: any): CloudProperty {
+  const images: string[] = Array.isArray(row.images) ? row.images.filter(Boolean) : [];
   return {
-    properties: Array.from(propMap.values()).sort((a, b) => Number(b.id) - Number(a.id)),
-    soldProperties: Array.from(soldPropMap.values()).sort((a, b) => Number(b.id) - Number(a.id)),
-    marketplace: Array.from(mktMap.values()).sort((a, b) => Number(b.id) - Number(a.id)),
-    inquiries: Array.from(inqMap.values()),
-    deletedPropertyIds: Array.from(deletedPropIds),
-    deletedMarketplaceRefs: Array.from(deletedMktRefs),
-    resetEpoch: RESET_EPOCH_ID,
-    updatedAt: sortedSources[0]?.updatedAt || new Date().toISOString(),
+    id: Number(row.id),
+    title: row.title || '',
+    type: row.type || '',
+    rent: row.rent || '',
+    location: row.location || '',
+    distance: row.distance || '',
+    image: row.image || images[0] || null,
+    images,
+    videos: Array.isArray(row.videos) ? row.videos.filter(Boolean) : [],
+    amenities: Array.isArray(row.amenities) ? row.amenities.filter(Boolean) : [],
+    agent_id: row.agent_id ?? null,
+    description: row.description || '',
+    agents: row.agents || null,
+    created_at: row.created_at,
+    sold_at: row.sold_at ?? null,
+    is_sold: Boolean(row.is_sold),
+    campus: row.campus ?? null,
   };
 }
 
-// ============================================================================
-// 1. Supabase PostgreSQL Direct Pool + Supabase HTTPS REST Reader
-// ============================================================================
-
-async function readFromPostgresOrRest(): Promise<CloudDatabase | null> {
-  const pool = getPgPool();
-  if (pool) {
-    try {
-      if (!globalThis.__uninestPgEpochCleaned) {
-        globalThis.__uninestPgEpochCleaned = true;
-        await pool
-          .query(
-            `DELETE FROM public.marketplace_items WHERE id < $1 AND id <> $2`,
-            [RESET_EPOCH_ID, SYSTEM_STATE_ROW_ID]
-          )
-          .catch(() => {});
-      }
-
-      const result = await pool.query(
-        `SELECT id, listing_ref, status, data, private_data, updated_at
-           FROM public.marketplace_items
-          ORDER BY updated_at DESC, created_at DESC`
-      );
-
-      let systemState: any = null;
-      const items: CloudMarketplaceItem[] = [];
-
-      for (const row of result.rows) {
-        const numId = Number(row.id);
-        if (numId === SYSTEM_STATE_ROW_ID || row.listing_ref === SYSTEM_STATE_REF) {
-          if (row.data && Number(row.data.resetEpoch) >= RESET_EPOCH_ID) {
-            systemState = row.data;
-          }
-          continue;
-        }
-        if (numId < RESET_EPOCH_ID) continue;
-        items.push({
-          ...row.data,
-          ...row.private_data,
-          id: numId,
-          listingRef: row.listing_ref,
-          status: row.status,
-        });
-      }
-
-      return sanitizeDb({
-        properties: Array.isArray(systemState?.properties) ? systemState.properties : [],
-        soldProperties: Array.isArray(systemState?.soldProperties) ? systemState.soldProperties : [],
-        marketplace: items,
-        inquiries: Array.isArray(systemState?.inquiries) ? systemState.inquiries : [],
-        deletedPropertyIds: Array.isArray(systemState?.deletedPropertyIds)
-          ? systemState.deletedPropertyIds
-          : [],
-        deletedMarketplaceRefs: Array.isArray(systemState?.deletedMarketplaceRefs)
-          ? systemState.deletedMarketplaceRefs
-          : [],
-        resetEpoch: RESET_EPOCH_ID,
-        updatedAt: systemState?.updatedAt || new Date().toISOString(),
-      });
-    } catch (err) {
-      globalThis.__uninestPgPoolFailedAt = Date.now();
-      console.warn('Postgres pool read notice (falling back to HTTPS REST):', (err as any)?.message);
-    }
-  }
-
-  // Fallback: Read from public.marketplace_items over Supabase HTTPS REST API
-  // Use service role key to bypass RLS so all items are always visible
-  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const serviceRoleKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
-    '';
-  const supabaseKey = serviceRoleKey ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (supabaseUrl && supabaseKey) {
-    try {
-      const restRes = await fetch(
-        `${supabaseUrl}/rest/v1/marketplace_items?select=id,listing_ref,status,data,private_data,updated_at&order=updated_at.desc`,
-        {
-          headers: {
-            apikey: supabaseKey,
-            Authorization: `Bearer ${supabaseKey}`,
-            // If using service role, tell PostgREST to bypass RLS
-            ...(serviceRoleKey ? { Prefer: 'count=none' } : {}),
-          },
-          cache: 'no-store',
-        }
-      );
-      if (restRes.ok) {
-        const rows = await restRes.json();
-        if (Array.isArray(rows)) {
-          let systemState: any = null;
-          const items: CloudMarketplaceItem[] = [];
-          for (const row of rows) {
-            const numId = Number(row.id);
-            if (numId === SYSTEM_STATE_ROW_ID || row.listing_ref === SYSTEM_STATE_REF) {
-              if (row.data && Number(row.data.resetEpoch) >= RESET_EPOCH_ID) {
-                systemState = row.data;
-              }
-              continue;
-            }
-            if (numId < RESET_EPOCH_ID) continue;
-            items.push({
-              ...row.data,
-              ...(row.private_data || {}),
-              id: numId,
-              listingRef: row.listing_ref,
-              status: row.status,
-            });
-          }
-          if (systemState || items.length > 0) {
-            return sanitizeDb({
-              properties: Array.isArray(systemState?.properties) ? systemState.properties : [],
-              soldProperties: Array.isArray(systemState?.soldProperties) ? systemState.soldProperties : [],
-              marketplace: items,
-              inquiries: Array.isArray(systemState?.inquiries) ? systemState.inquiries : [],
-              deletedPropertyIds: Array.isArray(systemState?.deletedPropertyIds)
-                ? systemState.deletedPropertyIds
-                : [],
-              deletedMarketplaceRefs: Array.isArray(systemState?.deletedMarketplaceRefs)
-                ? systemState.deletedMarketplaceRefs
-                : [],
-              resetEpoch: RESET_EPOCH_ID,
-              updatedAt: systemState?.updatedAt || new Date().toISOString(),
-            });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  return null;
-}
-
-async function writeToPostgres(db: CloudDatabase): Promise<boolean> {
-  const pool = getPgPool();
-  if (!pool) return false;
-
-  try {
-    // 1. Upsert the system state row (properties, inquiries, tombstones)
-    const statePayload = {
-      properties: db.properties || [],
-      soldProperties: db.soldProperties || [],
-      inquiries: db.inquiries || [],
-      deletedPropertyIds: db.deletedPropertyIds || [],
-      deletedMarketplaceRefs: db.deletedMarketplaceRefs || [],
-      resetEpoch: RESET_EPOCH_ID,
-      updatedAt: db.updatedAt || new Date().toISOString(),
-    };
-
-    await pool.query(
-      `INSERT INTO public.marketplace_items (id, listing_ref, status, data, private_data, updated_at)
-       VALUES ($1, $2, 'System', $3::jsonb, '{}'::jsonb, now())
-       ON CONFLICT (listing_ref) DO UPDATE SET
-         id = EXCLUDED.id,
-         status = EXCLUDED.status,
-         data = EXCLUDED.data,
-         updated_at = now()`,
-      [SYSTEM_STATE_ROW_ID, SYSTEM_STATE_REF, JSON.stringify(statePayload)]
-    );
-
-    // 2. Delete any tombstoned or pre-epoch marketplace items
-    await pool.query(
-      `DELETE FROM public.marketplace_items WHERE id < $1 AND id <> $2`,
-      [RESET_EPOCH_ID, SYSTEM_STATE_ROW_ID]
-    );
-
-    if (db.deletedMarketplaceRefs && db.deletedMarketplaceRefs.length > 0) {
-      await pool.query(
-        `DELETE FROM public.marketplace_items
-          WHERE (id::text = ANY($1::text[]) OR listing_ref = ANY($1::text[]))
-            AND id <> $2`,
-        [db.deletedMarketplaceRefs, SYSTEM_STATE_ROW_ID]
-      );
-    }
-
-    // 3. Upsert all current marketplace items
-    for (const item of db.marketplace || []) {
-      if (Number(item.id) < RESET_EPOCH_ID) continue;
-      const { publicData, privateData } = splitMarketplaceItem(item);
-      await pool.query(
-        `INSERT INTO public.marketplace_items (id, listing_ref, status, data, private_data, updated_at)
-         VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, now())
-         ON CONFLICT (listing_ref) DO UPDATE SET
-           id = EXCLUDED.id,
-           status = EXCLUDED.status,
-           data = EXCLUDED.data,
-           private_data = CASE
-             WHEN EXCLUDED.private_data = '{}'::jsonb OR EXCLUDED.private_data->>'ownerPhone' = ''
-             THEN public.marketplace_items.private_data
-             ELSE EXCLUDED.private_data
-           END,
-           updated_at = now()`,
-        [
-          item.id,
-          item.listingRef,
-          item.status,
-          JSON.stringify(publicData),
-          JSON.stringify(privateData),
-        ]
-      );
-    }
-
-    return true;
-  } catch (err) {
-    globalThis.__uninestPgPoolFailedAt = Date.now();
-    console.warn('Postgres pool write notice:', (err as any)?.message);
-    return false;
-  }
-}
-
-// ============================================================================
-// 2. Supabase REST API Write (service role — no postgres pool needed)
-// ============================================================================
-
-async function writeToSupabaseRest(db: CloudDatabase): Promise<boolean> {
-  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const serviceRoleKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
-    '';
-  if (!supabaseUrl || !serviceRoleKey) return false;
-
-  const headers = {
-    apikey: serviceRoleKey,
-    Authorization: `Bearer ${serviceRoleKey}`,
-    'Content-Type': 'application/json',
-    Prefer: 'resolution=merge-duplicates',
+function fromProperty(p: CloudProperty) {
+  return {
+    id: p.id,
+    title: p.title,
+    type: p.type,
+    rent: p.rent,
+    location: p.location,
+    distance: p.distance || '',
+    image: p.image || p.images?.[0] || null,
+    images: p.images || [],
+    videos: p.videos || [],
+    amenities: p.amenities || [],
+    agent_id: p.agent_id ?? null,
+    description: p.description || '',
+    is_sold: Boolean(p.is_sold),
+    campus: p.campus ?? null,
+    updated_at: new Date().toISOString(),
   };
-
-  try {
-    let anyWriteOk = false;
-
-    // 1. Upsert system state row (properties, inquiries, tombstones)
-    const statePayload = {
-      properties: db.properties || [],
-      soldProperties: db.soldProperties || [],
-      inquiries: db.inquiries || [],
-      deletedPropertyIds: db.deletedPropertyIds || [],
-      deletedMarketplaceRefs: db.deletedMarketplaceRefs || [],
-      resetEpoch: RESET_EPOCH_ID,
-      updatedAt: db.updatedAt || new Date().toISOString(),
-    };
-
-    const stateRes = await fetch(`${supabaseUrl}/rest/v1/marketplace_items?on_conflict=listing_ref`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        id: SYSTEM_STATE_ROW_ID,
-        listing_ref: SYSTEM_STATE_REF,
-        status: 'System',
-        data: statePayload,
-        private_data: {},
-        updated_at: new Date().toISOString(),
-      }),
-    });
-
-    if (stateRes.ok) {
-      anyWriteOk = true;
-    } else {
-      const errTxt = await stateRes.text().catch(() => '');
-      console.error('[cloudStore] Supabase REST system state upsert failed:', stateRes.status, errTxt);
-    }
-
-    // 2. Delete tombstoned items
-    if (db.deletedMarketplaceRefs && db.deletedMarketplaceRefs.length > 0) {
-      const refList = db.deletedMarketplaceRefs.map((r) => `"${r}"`).join(',');
-      await fetch(
-        `${supabaseUrl}/rest/v1/marketplace_items?listing_ref=in.(${refList})`,
-        { method: 'DELETE', headers }
-      ).catch(() => {});
-    }
-
-    // 3. Upsert each marketplace item
-    for (const item of db.marketplace || []) {
-      if (Number(item.id) < RESET_EPOCH_ID) continue;
-      const { publicData, privateData } = splitMarketplaceItem(item);
-      const itemRes = await fetch(`${supabaseUrl}/rest/v1/marketplace_items?on_conflict=listing_ref`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          id: item.id,
-          listing_ref: item.listingRef,
-          status: item.status,
-          data: publicData,
-          private_data: privateData,
-          updated_at: new Date().toISOString(),
-        }),
-      }).catch(() => null);
-
-      if (itemRes && itemRes.ok) {
-        anyWriteOk = true;
-      } else if (itemRes) {
-        const errTxt = await itemRes.text().catch(() => '');
-        console.error('[cloudStore] Supabase REST item upsert failed:', item.listingRef, itemRes.status, errTxt);
-      }
-    }
-
-    return anyWriteOk;
-  } catch (err) {
-    console.warn('Supabase REST write notice:', (err as any)?.message);
-    return false;
-  }
 }
 
-// ============================================================================
-// 3. Local File Backup & Resend Broadcast Cloud Fallback
-// ============================================================================
+const PRIVATE_KEYS = ['ownerLegalName', 'ownerPhone', 'ownerEmail', 'ownerPrivateAddress'] as const;
 
-function readLocalBackup(): CloudDatabase | null {
-  const candidates: CloudDatabase[] = [];
-  const paths = [
-    path.join(os.tmpdir(), 'uninest-cloud-database.json'),
-    path.join(process.cwd(), 'data', 'cloud-database.json'),
-  ];
-
-  for (const p of paths) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf8');
-        const parsed = sanitizeDb(JSON.parse(raw));
-        if (parsed) candidates.push(parsed);
-      }
-    } catch {}
-  }
-
-  if (candidates.length === 0) return null;
-  return mergeDatabases(...candidates);
-}
-
-function writeLocalBackup(db: CloudDatabase) {
-  const payload = JSON.stringify(db, null, 2);
-
-  try {
-    const tmpPath = path.join(os.tmpdir(), 'uninest-cloud-database.json');
-    fs.writeFileSync(tmpPath, payload, 'utf8');
-  } catch {}
-
-  try {
-    const dataDir = path.join(process.cwd(), 'data');
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    fs.writeFileSync(path.join(dataDir, 'cloud-database.json'), payload, 'utf8');
-  } catch {}
-}
-
-async function fetchFromResendBroadcast(): Promise<CloudDatabase | null> {
-  const key = getResendKey();
-  if (!key) return null;
-
-  const targetId = globalThis.__uninestStoreBroadcastId || STORE_BROADCAST_ID;
-  try {
-    const res = await fetch(`https://api.resend.com/broadcasts/${targetId}`, {
-      headers: { Authorization: `Bearer ${key}` },
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const doc = await res.json();
-      if (doc?.text) {
-        return sanitizeDb(JSON.parse(doc.text));
-      }
-    }
-  } catch {}
-
-  return null;
-}
-
-async function persistToResendBroadcast(db: CloudDatabase): Promise<boolean> {
-  const key = getResendKey();
-  if (!key) return false;
-
-  const targetId = globalThis.__uninestStoreBroadcastId || STORE_BROADCAST_ID;
-  const payload = JSON.stringify(db);
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const patchRes = await fetch(`https://api.resend.com/broadcasts/${targetId}`, {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ text: payload }),
-      });
-      if (patchRes.ok) return true;
-      if (patchRes.status === 429 && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1100));
-        continue;
-      }
-      if (patchRes.status !== 404) return false;
-    } catch {
-      return false;
-    }
-  }
-
-  try {
-    const createRes = await fetch('https://api.resend.com/broadcasts', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        audience_id: AUDIENCE_ID,
-        from: 'UniNest Store <noreply@uni-nest.app>',
-        subject: STORE_BROADCAST_NAME,
-        name: STORE_BROADCAST_NAME,
-        html: '<p>UniNest Live Cloud Store</p>',
-        text: payload,
-      }),
-    });
-    if (createRes.ok) {
-      const created = await createRes.json();
-      if (created?.id) {
-        globalThis.__uninestStoreBroadcastId = created.id;
-        return true;
-      }
-    }
-  } catch {}
-
-  return false;
-}
-
-async function fetchFromAllCloudBackends(): Promise<CloudDatabase | null> {
-  if (globalThis.__uninestInFlightCloudFetch) {
-    return globalThis.__uninestInFlightCloudFetch;
-  }
-
-  const doFetch = async (): Promise<CloudDatabase | null> => {
-    const [pgOrRestDb, resendDb] = await Promise.all([
-      readFromPostgresOrRest(),
-      fetchFromResendBroadcast(),
-    ]);
-    if (!pgOrRestDb && !resendDb) return null;
-    return mergeDatabases(pgOrRestDb, resendDb);
+function toMarketplaceItem(row: any): CloudMarketplaceItem {
+  return {
+    ...(row.data || {}),
+    ...(row.private_data || {}),
+    id: Number(row.id),
+    listingRef: row.listing_ref,
+    status: row.status,
+    updatedAt: row.updated_at,
   };
-
-  globalThis.__uninestInFlightCloudFetch = doFetch().finally(() => {
-    globalThis.__uninestInFlightCloudFetch = undefined;
-  });
-
-  return globalThis.__uninestInFlightCloudFetch;
 }
 
-/**
- * Get entire live database, merging in-memory, disk backup, Supabase Postgres, and Resend Cloud Store.
- */
-export async function getCloudDatabase(forceRefresh = false): Promise<CloudDatabase> {
-  const now = Date.now();
-  const cached = globalThis.__uninestLiveCloudDb;
-  const ts = globalThis.__uninestLiveCloudDbTimestamp || 0;
-
-  if (!forceRefresh && cached && now - ts < 2000) {
-    return cached;
+function fromMarketplaceItem(item: CloudMarketplaceItem) {
+  const data: Record<string, unknown> = {};
+  const privateData: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(item)) {
+    if (k === 'id' || k === 'listingRef' || k === 'status' || k === 'updatedAt') continue;
+    if ((PRIVATE_KEYS as readonly string[]).includes(k)) privateData[k] = v ?? '';
+    else data[k] = v;
   }
-
-  const localDb = readLocalBackup();
-  const cloudDb = await fetchFromAllCloudBackends();
-
-  const merged = mergeDatabases(cached, localDb, cloudDb);
-  globalThis.__uninestLiveCloudDb = merged;
-  globalThis.__uninestLiveCloudDbTimestamp = now;
-  writeLocalBackup(merged);
-  return merged;
+  return { id: item.id, listing_ref: item.listingRef, status: item.status, data, private_data: privateData };
 }
 
-/**
- * Save updated database to in-memory cache, local backup, Supabase Postgres, and Resend Cloud Store.
- */
-export async function saveCloudDatabase(db: CloudDatabase): Promise<void> {
-  const sanitized = sanitizeDb(db) || createEmptyDb();
-  sanitized.updatedAt = new Date().toISOString();
-  globalThis.__uninestLiveCloudDb = sanitized;
-  globalThis.__uninestLiveCloudDbTimestamp = Date.now();
-  writeLocalBackup(sanitized);
+function toInquiry(row: any): CloudInquiry {
+  return {
+    refCode: row.ref_code,
+    createdAt: row.created_at,
+    kind: row.kind,
+    itemId: row.item_id != null ? Number(row.item_id) : undefined,
+    itemTitle: row.item_title,
+    itemPrice: row.item_price,
+    campus: row.campus,
+    clientName: row.client_name,
+    clientPhone: row.client_phone,
+    clientEmail: row.client_email,
+    preferredDate: row.preferred_date,
+    preferredTime: row.preferred_time,
+    preferredHub: row.preferred_hub,
+    notes: row.notes ?? undefined,
+    status: row.status,
+    agentName: row.agent_name,
+    agentNotes: row.agent_notes ?? undefined,
+    dealUpdate: row.deal_update ?? undefined,
+    userId: row.user_id ?? undefined,
+  };
+}
 
-  const [pgOk, restOk, resendOk] = await Promise.all([
-    writeToPostgres(sanitized),
-    writeToSupabaseRest(sanitized),
-    persistToResendBroadcast(sanitized),
-  ]);
+const INQUIRY_COLUMNS: Record<string, string> = {
+  kind: 'kind',
+  itemId: 'item_id',
+  itemTitle: 'item_title',
+  itemPrice: 'item_price',
+  campus: 'campus',
+  clientName: 'client_name',
+  clientPhone: 'client_phone',
+  clientEmail: 'client_email',
+  preferredDate: 'preferred_date',
+  preferredTime: 'preferred_time',
+  preferredHub: 'preferred_hub',
+  notes: 'notes',
+  status: 'status',
+  agentName: 'agent_name',
+  agentNotes: 'agent_notes',
+  dealUpdate: 'deal_update',
+  userId: 'user_id',
+};
 
-  if (!pgOk && !restOk && !resendOk) {
-    console.error('[cloudStore] All remote cloud persistence backends failed! Verify DATABASE_URL, SUPABASE_SERVICE_ROLE_KEY, or RESEND_API_KEY.');
-    if (process.env.VERCEL === '1') {
-      throw new Error('Could not persist listing to cloud storage. Check server environment variables (SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL, RESEND_API_KEY).');
-    }
+function fromInquiryPatch(patch: Partial<CloudInquiry>) {
+  const row: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const col = INQUIRY_COLUMNS[k];
+    if (col && v !== undefined) row[col] = k === 'clientEmail' ? String(v).trim().toLowerCase() : v;
   }
+  return row;
 }
 
-// ============================================================================
-// Helper Operations for Properties (Houses)
-// ============================================================================
+// ---------------------------------------------------------------------------------------
+// Properties
+// ---------------------------------------------------------------------------------------
+
+export async function listActiveProperties(): Promise<CloudProperty[]> {
+  const { data, error } = await db()
+    .from('properties')
+    .select(PROPERTY_SELECT)
+    .eq('is_sold', false)
+    .gte('id', RESET_EPOCH_ID)
+    .order('id', { ascending: false });
+  if (error) fail('Loading properties', error);
+  return (data || []).map(toProperty);
+}
+
+export async function listSoldProperties(): Promise<CloudProperty[]> {
+  const { data, error } = await db()
+    .from('properties')
+    .select(PROPERTY_SELECT)
+    .eq('is_sold', true)
+    .order('sold_at', { ascending: false, nullsFirst: false });
+  if (error) fail('Loading sold properties', error);
+  return (data || []).map(toProperty);
+}
+
+export async function getPropertyRecord(id: number): Promise<(CloudProperty & { reviews: any[] }) | null> {
+  if (!Number.isFinite(id)) return null;
+  const { data, error } = await db()
+    .from('properties')
+    .select('*, agents(*), reviews(*)')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) fail('Loading property', error);
+  return data ? { ...toProperty(data), reviews: data.reviews || [] } : null;
+}
 
 export async function addCloudProperty(prop: CloudProperty): Promise<CloudProperty> {
-  const db = await getCloudDatabase(true);
-  db.deletedPropertyIds = (db.deletedPropertyIds || []).filter((id) => Number(id) !== Number(prop.id));
-  const existingIndex = db.properties.findIndex((p) => Number(p.id) === Number(prop.id));
-  if (existingIndex >= 0) {
-    db.properties[existingIndex] = prop;
-  } else {
-    db.properties.unshift(prop);
-  }
-  await saveCloudDatabase(db);
-  return prop;
+  const { data, error } = await db().from('properties').upsert(fromProperty(prop)).select(PROPERTY_SELECT).single();
+  if (error) fail('Saving property', error);
+  invalidate();
+  return toProperty(data);
 }
 
 export async function removeCloudProperty(id: number): Promise<boolean> {
-  const db = await getCloudDatabase(true);
-  const numId = Number(id);
-  const deletedSet = new Set<number>(db.deletedPropertyIds || []);
-  deletedSet.add(numId);
-  db.deletedPropertyIds = Array.from(deletedSet);
-
-  const initialLen = db.properties.length;
-  db.properties = db.properties.filter((p) => Number(p.id) !== numId);
-  await saveCloudDatabase(db);
-  return db.properties.length !== initialLen || true;
+  const { error, count } = await db().from('properties').delete({ count: 'exact' }).eq('id', id);
+  if (error) fail('Deleting property', error);
+  invalidate();
+  return (count ?? 0) > 0;
 }
 
 export async function markCloudPropertySold(id: number): Promise<boolean> {
-  const db = await getCloudDatabase(true);
-  const numId = Number(id);
-  const prop = db.properties.find((p) => Number(p.id) === numId);
-
-  // 1. Archive into soldProperties so /sold still shows the completed deal
-  if (prop) {
-    const soldList = Array.isArray(db.soldProperties) ? db.soldProperties : [];
-    if (!soldList.some((sp) => Number(sp.id) === numId)) {
-      soldList.unshift({ ...prop, is_sold: true });
-    }
-    db.soldProperties = soldList;
-  }
-
-  // 2. Delete the property away from active `db.properties` and add to `deletedPropertyIds`
-  const deletedSet = new Set<number>(db.deletedPropertyIds || []);
-  deletedSet.add(numId);
-  db.deletedPropertyIds = Array.from(deletedSet);
-  db.properties = db.properties.filter((p) => Number(p.id) !== numId);
-
-  await saveCloudDatabase(db);
-  return true;
+  const now = new Date().toISOString();
+  const { error, count } = await db()
+    .from('properties')
+    .update({ is_sold: true, sold_at: now, updated_at: now }, { count: 'exact' })
+    .eq('id', id);
+  if (error) fail('Marking property sold', error);
+  invalidate();
+  return (count ?? 0) > 0;
 }
 
-// ============================================================================
-// Helper Operations for Marketplace Items
-// ============================================================================
+// ---------------------------------------------------------------------------------------
+// Marketplace
+// ---------------------------------------------------------------------------------------
+
+export async function listMarketplaceItems(statuses?: string[]): Promise<CloudMarketplaceItem[]> {
+  let q = db()
+    .from('marketplace_items')
+    .select('id, listing_ref, status, data, private_data, updated_at')
+    .neq('listing_ref', LEGACY_STATE_REF)
+    .gte('id', RESET_EPOCH_ID)
+    .order('id', { ascending: false });
+  if (statuses?.length) q = q.in('status', statuses);
+  const { data, error } = await q;
+  if (error) fail('Loading marketplace items', error);
+  return (data || []).map(toMarketplaceItem);
+}
+
+async function findMarketplaceRow(listingRefOrId: string | number) {
+  const key = String(listingRefOrId).trim();
+  const numeric = /^\d+$/.test(key);
+  const { data, error } = await db()
+    .from('marketplace_items')
+    .select('id, listing_ref, status, data, private_data, updated_at')
+    .or(numeric ? `listing_ref.eq.${key},id.eq.${key}` : `listing_ref.eq.${key}`)
+    .neq('listing_ref', LEGACY_STATE_REF)
+    .limit(1)
+    .maybeSingle();
+  if (error) fail('Loading marketplace item', error);
+  return data;
+}
+
+export async function getMarketplaceItem(listingRefOrId: string | number): Promise<CloudMarketplaceItem | null> {
+  const row = await findMarketplaceRow(listingRefOrId);
+  return row ? toMarketplaceItem(row) : null;
+}
 
 export async function addCloudMarketplaceItem(item: CloudMarketplaceItem): Promise<CloudMarketplaceItem> {
-  const db = await getCloudDatabase(true);
-  db.deletedMarketplaceRefs = (db.deletedMarketplaceRefs || []).filter(
-    (r) => r !== String(item.id) && r !== item.listingRef
-  );
-  const existingIdx = db.marketplace.findIndex(
-    (m) => Number(m.id) === Number(item.id) || (m.listingRef && m.listingRef === item.listingRef)
-  );
-  if (existingIdx >= 0) {
-    db.marketplace[existingIdx] = { ...db.marketplace[existingIdx], ...item };
-  } else {
-    db.marketplace.unshift(item);
-  }
-  await saveCloudDatabase(db);
-  return item;
+  const row = { ...fromMarketplaceItem(item), updated_at: new Date().toISOString() };
+  const { data, error } = await db()
+    .from('marketplace_items')
+    .upsert(row, { onConflict: 'listing_ref' })
+    .select('id, listing_ref, status, data, private_data, updated_at')
+    .single();
+  if (error) fail('Saving marketplace item', error);
+  invalidate();
+  return toMarketplaceItem(data);
 }
 
 export async function updateCloudMarketplaceItem(
   listingRefOrId: string | number,
   patch: Partial<CloudMarketplaceItem>
 ): Promise<CloudMarketplaceItem | null> {
-  const db = await getCloudDatabase(true);
-  const item = db.marketplace.find(
-    (m) => String(m.id) === String(listingRefOrId) || m.listingRef === String(listingRefOrId)
-  );
-  if (!item) return null;
-
-  Object.assign(item, patch);
-  await saveCloudDatabase(db);
-  return item;
+  const existing = await findMarketplaceRow(listingRefOrId);
+  if (!existing) return null;
+  const merged = { ...toMarketplaceItem(existing), ...patch, id: Number(existing.id), listingRef: existing.listing_ref };
+  const row = fromMarketplaceItem(merged as CloudMarketplaceItem);
+  // Never blank out seller private details with an empty patch.
+  for (const k of PRIVATE_KEYS) {
+    if (!row.private_data[k] && existing.private_data?.[k]) row.private_data[k] = existing.private_data[k];
+  }
+  const { data, error } = await db()
+    .from('marketplace_items')
+    .update({ status: row.status, data: row.data, private_data: row.private_data, updated_at: new Date().toISOString() })
+    .eq('id', existing.id)
+    .select('id, listing_ref, status, data, private_data, updated_at')
+    .single();
+  if (error) fail('Updating marketplace item', error);
+  invalidate();
+  return toMarketplaceItem(data);
 }
 
 export async function removeCloudMarketplaceItem(listingRefOrId: string | number): Promise<boolean> {
-  const db = await getCloudDatabase(true);
-  const targetStr = String(listingRefOrId);
-  const deletedSet = new Set<string>(db.deletedMarketplaceRefs || []);
-  deletedSet.add(targetStr);
-
-  const matched = db.marketplace.find(
-    (m) => String(m.id) === targetStr || m.listingRef === targetStr
-  );
-  if (matched) {
-    deletedSet.add(String(matched.id));
-    if (matched.listingRef) deletedSet.add(matched.listingRef);
-  }
-  db.deletedMarketplaceRefs = Array.from(deletedSet);
-
-  const initialLen = db.marketplace.length;
-  db.marketplace = db.marketplace.filter(
-    (m) => String(m.id) !== targetStr && m.listingRef !== targetStr
-  );
-  await saveCloudDatabase(db);
-  return db.marketplace.length !== initialLen || true;
+  const existing = await findMarketplaceRow(listingRefOrId);
+  if (!existing) return false;
+  const { error } = await db().from('marketplace_items').delete().eq('id', existing.id);
+  if (error) fail('Deleting marketplace item', error);
+  invalidate();
+  return true;
 }
 
-// ============================================================================
-// Helper Operations for Inquiries
-// ============================================================================
+// ---------------------------------------------------------------------------------------
+// Inquiries
+// ---------------------------------------------------------------------------------------
+
+export async function listInquiries(filter?: { clientEmail?: string; userId?: string }): Promise<CloudInquiry[]> {
+  let q = db().from('inquiries').select('*').order('created_at', { ascending: false });
+  if (filter?.clientEmail && filter?.userId) {
+    q = q.or(`client_email.eq.${filter.clientEmail.trim().toLowerCase()},user_id.eq.${filter.userId}`);
+  } else if (filter?.clientEmail) {
+    q = q.eq('client_email', filter.clientEmail.trim().toLowerCase());
+  } else if (filter?.userId) {
+    q = q.eq('user_id', filter.userId);
+  }
+  const { data, error } = await q;
+  if (error) fail('Loading inquiries', error);
+  return (data || []).map(toInquiry);
+}
+
+export async function getInquiry(refCode: string): Promise<CloudInquiry | null> {
+  const { data, error } = await db()
+    .from('inquiries')
+    .select('*')
+    .eq('ref_code', refCode.trim().toUpperCase())
+    .maybeSingle();
+  if (error) fail('Loading inquiry', error);
+  return data ? toInquiry(data) : null;
+}
 
 export async function addCloudInquiry(inq: CloudInquiry): Promise<CloudInquiry> {
-  const db = await getCloudDatabase(true);
-  db.inquiries.unshift(inq);
-  await saveCloudDatabase(db);
-  return inq;
+  const row = {
+    ref_code: inq.refCode.trim().toUpperCase(),
+    created_at: inq.createdAt || new Date().toISOString(),
+    ...fromInquiryPatch(inq),
+  };
+  const { data, error } = await db().from('inquiries').insert(row).select('*').single();
+  if (error) fail('Saving inquiry', error);
+  invalidate();
+  return toInquiry(data);
 }
 
-export async function updateCloudInquiry(
-  refCode: string,
-  patch: Partial<CloudInquiry>
-): Promise<CloudInquiry | null> {
-  const db = await getCloudDatabase(true);
-  const inq = db.inquiries.find((i) => i.refCode.toUpperCase() === refCode.toUpperCase());
-  if (!inq) return null;
+export async function updateCloudInquiry(refCode: string, patch: Partial<CloudInquiry>): Promise<CloudInquiry | null> {
+  const { data, error } = await db()
+    .from('inquiries')
+    .update({ ...fromInquiryPatch(patch), updated_at: new Date().toISOString() })
+    .eq('ref_code', refCode.trim().toUpperCase())
+    .select('*')
+    .maybeSingle();
+  if (error) fail('Updating inquiry', error);
+  invalidate();
+  return data ? toInquiry(data) : null;
+}
 
-  Object.assign(inq, patch);
-  await saveCloudDatabase(db);
-  return inq;
+// ---------------------------------------------------------------------------------------
+// Snapshot (kept for pages that render several collections at once)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Whole-app snapshot. Four parallel indexed queries; cached for 1.5s per server instance
+ * and dropped immediately after any write, so readers never see stale data after a change.
+ */
+export async function getCloudDatabase(forceRefresh = false): Promise<CloudDatabase> {
+  const cached = globalThis.__uninestSnapshot;
+  if (!forceRefresh && cached && Date.now() - cached.at < 1500) return cached.db;
+
+  const [properties, soldProperties, marketplace, inquiries] = await Promise.all([
+    listActiveProperties(),
+    listSoldProperties(),
+    listMarketplaceItems(),
+    listInquiries(),
+  ]);
+  const snapshot: CloudDatabase = {
+    properties,
+    soldProperties,
+    marketplace,
+    inquiries,
+    deletedPropertyIds: [],
+    deletedMarketplaceRefs: [],
+    resetEpoch: RESET_EPOCH_ID,
+    updatedAt: new Date().toISOString(),
+  };
+  globalThis.__uninestSnapshot = { at: Date.now(), db: snapshot };
+  return snapshot;
 }
