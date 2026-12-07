@@ -871,15 +871,12 @@ main { flex: 1 0 auto; position: relative; z-index: 2; }
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1.04;
-  max-width: 22ch;
+  max-width: 28ch;
+  text-wrap: balance;
 }
 .manifesto .w { color: oklch(0.22 0.035 262 / 0.14); transition: color 0.5s var(--ease-out); }
 .manifesto .w.on { color: var(--ink); }
 .manifesto .w.hl.on { color: var(--orange); }
-.manifesto-grid {
-  display: grid; grid-template-columns: 220px 1fr; gap: 2rem; align-items: start;
-}
-@media (max-width: 860px) { .manifesto-grid { grid-template-columns: 1fr; } }
 
 /* How it works — path */
 .path-section { position: relative; }

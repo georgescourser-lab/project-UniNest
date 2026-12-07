@@ -171,8 +171,7 @@ export default async function Home() {
 
       {/* ============ MANIFESTO ============ */}
       <section className="section">
-        <div className="container manifesto-grid">
-          <span className="eyebrow">Why UniNest</span>
+        <div className="container">
           <p className="manifesto" data-words>
             {words.map((w, i) => {
               const hl = w.startsWith('|');
