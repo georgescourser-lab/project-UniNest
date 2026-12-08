@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { getCurrentUser } from '@/app/actions/authActions';
 import { getFavorites } from '@/app/actions/favoriteActions';
 import { getAllProperties } from '@/app/actions/propertyActions';
+import { getSessionContext } from '@/lib/access';
+import { listMarketplaceItems } from '@/lib/cloudStore';
 import HomeMarketplaceShowcase from '@/components/HomeMarketplaceShowcase';
 import PropertyCard from '@/components/PropertyCard';
 import Rail from '@/components/Rail';
@@ -25,12 +26,12 @@ const CAMPUSES: [string, string][] = [
 ];
 
 const MANIFESTO =
-  'No viewing fees. No ghost landlords. No sending deposits to strangers. Every |viewing| is |accompanied| by a |verified| campus agent — so the only surprise is how close you live to class.';
+  'Verified homes. No ghost landlords. No sending deposits to strangers. Every |viewing| is |accompanied| by a |verified| campus agent — a small viewing fee is payable before service so your tour is guaranteed.';
 
 const FAQS = [
   {
     q: 'Are there viewing fees?',
-    a: 'No! Viewing properties with verified UniNest agents is completely free. Please be cautious of anyone asking for upfront viewing fees.',
+    a: 'Yes. Accompanied property viewings attract a small viewing fee payable before service. This covers listing verification, scheduling, and in-person agent accompaniment. Never pay rent or a security deposit before viewing the property and signing a lease.',
   },
   {
     q: 'How do viewings work?',
@@ -47,11 +48,13 @@ const FAQS = [
 ];
 
 export default async function Home() {
-  const user = await getCurrentUser();
-  const userFavorites = user ? await getFavorites() : [];
+  const { user } = await getSessionContext();
+  const [userFavorites, allProperties, liveMarketplace] = await Promise.all([
+    user ? getFavorites() : Promise.resolve([]),
+    getAllProperties(),
+    listMarketplaceItems(['Live'], false).catch(() => []),
+  ]);
   const favoriteIds = new Set(userFavorites.map((f: any) => f.property_id));
-
-  const allProperties = await getAllProperties();
   const properties = allProperties.slice(0, 8);
 
   const words = MANIFESTO.split(' ');
@@ -89,7 +92,7 @@ export default async function Home() {
               <span className="split-line" style={{ ['--i' as any]: 2 }}><span>campus.</span></span>
             </h1>
             <p className="lead hero-sub" data-reveal style={{ ['--d' as any]: 500 }}>
-              Verified bedsitters and apartments a short walk from class. Book a viewing, and a vetted UniNest agent walks you through it. Free, safe, no hassle.
+              Verified bedsitters and apartments a short walk from class. Book a viewing, and a vetted UniNest agent walks you through it. Safe, verified, and transparent — accompanied viewings attract a small fee payable before service.
             </p>
 
             <form action="/search" method="GET" id="home-search-form" className="search-bar" role="search">
@@ -98,8 +101,10 @@ export default async function Home() {
                 <select name="type" id="search-type" defaultValue="Any">
                   <option value="Any">Any type</option>
                   <option value="Bedsitter">Bedsitter</option>
-                  <option value="1-Bedroom">1-Bedroom</option>
-                  <option value="2-Bedroom">2-Bedroom</option>
+                  <option value="Single Room">Single Room</option>
+                  <option value="Studio">Studio</option>
+                  <option value="1 Bedroom">1 Bedroom</option>
+                  <option value="2 Bedroom">2 Bedroom</option>
                 </select>
               </div>
               <div className="search-field">
@@ -144,7 +149,7 @@ export default async function Home() {
               </svg>
               <div className="hero-sticker s1">
                 <span className="dot" style={{ background: 'var(--green-soft)', color: 'var(--green)' }}><Check size={18} /></span>
-                <span><strong>Ksh 0</strong>viewing fees, ever</span>
+                <span><strong>Verified</strong>accompanied viewings</span>
               </div>
               <div className="hero-sticker s2">
                 <span className="dot" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Shield size={18} /></span>
@@ -277,7 +282,7 @@ export default async function Home() {
       </section>
 
       {/* ============ MARKETPLACE ============ */}
-      <HomeMarketplaceShowcase />
+      <HomeMarketplaceShowcase initialItems={liveMarketplace} />
 
       {/* ============ FAQ ============ */}
       <section id="faq" className="section">

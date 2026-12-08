@@ -70,3 +70,38 @@ function guessType(name: string): string {
   const found = Object.entries(EXT_BY_TYPE).find(([, e]) => e === ext || (ext === 'jpeg' && e === 'jpg'));
   return found ? found[0] : 'application/octet-stream';
 }
+
+const PUBLIC_MARKER = `/storage/v1/object/public/${BUCKET}/`;
+
+/** Extracts the Storage object key for our bucket from a Supabase public URL, or null for external URLs. */
+export function extractStoragePath(url: string): string | null {
+  const clean = String(url || '').trim();
+  if (!clean) return null;
+  const idx = clean.indexOf(PUBLIC_MARKER);
+  if (idx === -1) return null;
+  const rawPath = clean.slice(idx + PUBLIC_MARKER.length).split('?')[0].replace(/^\/+/, '');
+  if (!rawPath) return null;
+  try {
+    return decodeURIComponent(rawPath);
+  } catch {
+    return rawPath;
+  }
+}
+
+/** Deletes Supabase Storage objects for any URLs belonging to our bucket; ignores external URLs gracefully. */
+export async function deleteStorageUrls(urls: string[]): Promise<number> {
+  const paths = Array.from(
+    new Set(urls.map((u) => extractStoragePath(u)).filter((p): p is string => Boolean(p)))
+  );
+  if (!paths.length) return 0;
+
+  let removed = 0;
+  for (let i = 0; i < paths.length; i += 100) {
+    const chunk = paths.slice(i, i + 100);
+    try {
+      const { data, error } = await db().storage.from(BUCKET).remove(chunk);
+      if (!error) removed += Array.isArray(data) && data.length ? data.length : chunk.length;
+    } catch {}
+  }
+  return removed;
+}

@@ -1,5 +1,6 @@
 import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
 import { RESET_EPOCH_ID } from './constants';
+import { deleteStorageUrls } from './storage';
 
 /**
  * UniNest data layer — one row per record in Supabase Postgres.
@@ -101,11 +102,28 @@ export interface CloudDatabase {
 // Client
 // ---------------------------------------------------------------------------------------
 
+const LIST_CACHE_TTL_MS = 5000;
+
+type ListCache = {
+  activeProperties?: { at: number; data: CloudProperty[] };
+  soldProperties?: { at: number; data: CloudProperty[] };
+  marketplace: Record<string, { at: number; data: CloudMarketplaceItem[] }>;
+};
+
 declare global {
   // eslint-disable-next-line no-var
   var __uninestDb: SupabaseClient | undefined;
   // eslint-disable-next-line no-var
   var __uninestSnapshot: { at: number; db: CloudDatabase } | undefined;
+  // eslint-disable-next-line no-var
+  var __uninestListCache: ListCache | undefined;
+}
+
+function listCache(): ListCache {
+  if (!globalThis.__uninestListCache) {
+    globalThis.__uninestListCache = { marketplace: {} };
+  }
+  return globalThis.__uninestListCache;
 }
 
 export function db(): SupabaseClient {
@@ -124,6 +142,7 @@ export function db(): SupabaseClient {
 
 function invalidate() {
   globalThis.__uninestSnapshot = undefined;
+  globalThis.__uninestListCache = undefined;
 }
 
 function fail(context: string, error: { message: string } | null): never {
@@ -261,6 +280,10 @@ function fromInquiryPatch(patch: Partial<CloudInquiry>) {
 // ---------------------------------------------------------------------------------------
 
 export async function listActiveProperties(): Promise<CloudProperty[]> {
+  const cache = listCache();
+  if (cache.activeProperties && Date.now() - cache.activeProperties.at < LIST_CACHE_TTL_MS) {
+    return cache.activeProperties.data;
+  }
   const { data, error } = await db()
     .from('properties')
     .select(PROPERTY_SELECT)
@@ -268,17 +291,25 @@ export async function listActiveProperties(): Promise<CloudProperty[]> {
     .gte('id', RESET_EPOCH_ID)
     .order('id', { ascending: false });
   if (error) fail('Loading properties', error);
-  return (data || []).map(toProperty);
+  const rows = (data || []).map(toProperty);
+  cache.activeProperties = { at: Date.now(), data: rows };
+  return rows;
 }
 
 export async function listSoldProperties(): Promise<CloudProperty[]> {
+  const cache = listCache();
+  if (cache.soldProperties && Date.now() - cache.soldProperties.at < LIST_CACHE_TTL_MS) {
+    return cache.soldProperties.data;
+  }
   const { data, error } = await db()
     .from('properties')
     .select(PROPERTY_SELECT)
     .eq('is_sold', true)
     .order('sold_at', { ascending: false, nullsFirst: false });
   if (error) fail('Loading sold properties', error);
-  return (data || []).map(toProperty);
+  const rows = (data || []).map(toProperty);
+  cache.soldProperties = { at: Date.now(), data: rows };
+  return rows;
 }
 
 export async function getPropertyRecord(id: number): Promise<(CloudProperty & { reviews: any[] }) | null> {
@@ -307,31 +338,147 @@ export async function removeCloudProperty(id: number): Promise<boolean> {
 }
 
 export async function markCloudPropertySold(id: number): Promise<boolean> {
+  const { data: existing, error: fetchErr } = await db()
+    .from('properties')
+    .select('id, image, images, videos')
+    .eq('id', id)
+    .maybeSingle();
+  if (fetchErr) fail('Loading property to mark sold', fetchErr);
+  if (!existing) return false;
+
+  const imagesArr: string[] = Array.isArray(existing.images) ? existing.images.filter(Boolean) : [];
+  const videosArr: string[] = Array.isArray(existing.videos) ? existing.videos.filter(Boolean) : [];
+  const cover: string | null = existing.image || imagesArr[0] || null;
+
+  const urlsToDelete = [
+    ...videosArr,
+    ...imagesArr.filter((u) => u !== cover),
+  ];
+  if (urlsToDelete.length > 0) {
+    await deleteStorageUrls(urlsToDelete).catch(() => 0);
+  }
+
   const now = new Date().toISOString();
   const { error, count } = await db()
     .from('properties')
-    .update({ is_sold: true, sold_at: now, updated_at: now }, { count: 'exact' })
+    .update(
+      {
+        is_sold: true,
+        sold_at: now,
+        updated_at: now,
+        image: cover,
+        images: cover ? [cover] : [],
+        videos: [],
+      },
+      { count: 'exact' }
+    )
     .eq('id', id);
   if (error) fail('Marking property sold', error);
   invalidate();
   return (count ?? 0) > 0;
 }
 
+export async function purgeOldSoldMedia(olderThanDays = 30): Promise<{
+  propertiesPurged: number;
+  itemsPurged: number;
+  filesDeleted: number;
+}> {
+  const days = Math.max(7, Math.floor(olderThanDays || 30));
+  const now = new Date().toISOString();
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+
+  let propertiesPurged = 0;
+  let itemsPurged = 0;
+  let filesDeleted = 0;
+
+  const { data: oldProps, error: propErr } = await db()
+    .from('properties')
+    .select('id, image, images, videos')
+    .eq('is_sold', true)
+    .is('media_purged_at', null)
+    .or(`sold_at.lt.${cutoff},and(sold_at.is.null,updated_at.lt.${cutoff})`);
+  if (propErr) fail('Querying sold properties for media purge', propErr);
+
+  if (oldProps?.length) {
+    const propUrls = oldProps.flatMap((p: any) => [
+      ...(p.image ? [p.image] : []),
+      ...(Array.isArray(p.images) ? p.images : []),
+      ...(Array.isArray(p.videos) ? p.videos : []),
+    ]);
+    filesDeleted += await deleteStorageUrls(propUrls).catch(() => 0);
+
+    const ids = oldProps.map((p: any) => p.id);
+    const { error: updErr, count } = await db()
+      .from('properties')
+      .update(
+        { image: null, images: [], videos: [], media_purged_at: now, updated_at: now },
+        { count: 'exact' }
+      )
+      .in('id', ids);
+    if (updErr) fail('Updating purged sold properties', updErr);
+    propertiesPurged = count ?? ids.length;
+  }
+
+  const { data: oldItems, error: itemErr } = await db()
+    .from('marketplace_items')
+    .select('id, data')
+    .eq('status', 'Sold')
+    .is('media_purged_at', null)
+    .lt('updated_at', cutoff);
+  if (itemErr) fail('Querying sold marketplace items for media purge', itemErr);
+
+  if (oldItems?.length) {
+    const itemUrls = oldItems
+      .map((row: any) => row.data?.image)
+      .filter((u: unknown): u is string => typeof u === 'string' && u.length > 0);
+    filesDeleted += await deleteStorageUrls(itemUrls).catch(() => 0);
+
+    for (const row of oldItems) {
+      const nextData = { ...(row.data || {}), image: '' };
+      const { error: updItemErr } = await db()
+        .from('marketplace_items')
+        .update({ data: nextData, media_purged_at: now, updated_at: now })
+        .eq('id', row.id);
+      if (updItemErr) fail('Updating purged sold marketplace item', updItemErr);
+      itemsPurged += 1;
+    }
+  }
+
+  invalidate();
+  return { propertiesPurged, itemsPurged, filesDeleted };
+}
+
 // ---------------------------------------------------------------------------------------
 // Marketplace
 // ---------------------------------------------------------------------------------------
 
-export async function listMarketplaceItems(statuses?: string[]): Promise<CloudMarketplaceItem[]> {
+export async function listMarketplaceItems(
+  statuses?: string[],
+  includePrivate = false
+): Promise<CloudMarketplaceItem[]> {
+  const cache = listCache();
+  const cacheKey = `${(statuses || []).slice().sort().join(',')}:${includePrivate ? '1' : '0'}`;
+  const cached = cache.marketplace[cacheKey];
+  if (cached && Date.now() - cached.at < LIST_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const columns = includePrivate
+    ? 'id, listing_ref, status, data, private_data, updated_at'
+    : 'id, listing_ref, status, data, updated_at';
+
   let q = db()
     .from('marketplace_items')
-    .select('id, listing_ref, status, data, private_data, updated_at')
+    .select(columns)
     .neq('listing_ref', LEGACY_STATE_REF)
     .gte('id', RESET_EPOCH_ID)
     .order('id', { ascending: false });
   if (statuses?.length) q = q.in('status', statuses);
   const { data, error } = await q;
   if (error) fail('Loading marketplace items', error);
-  return (data || []).map(toMarketplaceItem);
+  const rows = (data || []).map(toMarketplaceItem);
+  cache.marketplace[cacheKey] = { at: Date.now(), data: rows };
+  return rows;
 }
 
 async function findMarketplaceRow(listingRefOrId: string | number) {
@@ -464,7 +611,7 @@ export async function getCloudDatabase(forceRefresh = false): Promise<CloudDatab
   const [properties, soldProperties, marketplace, inquiries] = await Promise.all([
     listActiveProperties(),
     listSoldProperties(),
-    listMarketplaceItems(),
+    listMarketplaceItems(undefined, true),
     listInquiries(),
   ]);
   const snapshot: CloudDatabase = {

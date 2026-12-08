@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { getCurrentUser } from '@/app/actions/authActions';
 import { getFavorites } from '@/app/actions/favoriteActions';
-import { getAgents, getAllProperties, verifyAgentAccess } from '@/app/actions/propertyActions';
+import { getAllProperties } from '@/app/actions/propertyActions';
+import { getSessionContext, listAgents } from '@/lib/access';
 import FilterSidebar from '@/components/FilterSidebar';
 import PropertyCard from '@/components/PropertyCard';
 import PostHouseButton from '@/components/PostHouseButton';
@@ -10,22 +10,11 @@ import { PinMark } from '@/components/Logo';
 export const dynamic = 'force-dynamic';
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
-  const resolvedParams = (await searchParams) || {};
-  const user = await getCurrentUser();
-  const userFavorites = user ? await getFavorites() : [];
-  const favoriteIds = new Set(userFavorites.map((f: any) => f.property_id));
-
-  const [{ isVerified: isVerifiedAgent }, agentsList] = await Promise.all([
-    verifyAgentAccess(user?.email),
-    getAgents(),
+  const [resolvedParams, { user, agent }] = await Promise.all([
+    searchParams.then((p) => p || {}),
+    getSessionContext(),
   ]);
-  const verifiedAgentEmails = Array.from(
-    new Set([
-      'georgescourser@gmail.com',
-      'oderocarilus@gmail.com',
-      ...agentsList.map((a: any) => a.email).filter(Boolean),
-    ])
-  );
+  const isVerifiedAgent = Boolean(agent);
 
   let types = resolvedParams.type;
   if (types && typeof types === 'string') {
@@ -39,17 +28,32 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     else campuses = [campuses];
   }
 
-  const location = resolvedParams.location as string;
+  const location = resolvedParams.location as string | undefined;
+  const budget = typeof resolvedParams.budget === 'string' && resolvedParams.budget.trim() ? resolvedParams.budget.trim() : undefined;
   const typesArray = types as string[] | undefined;
   const campusesArray = campuses as string[] | undefined;
 
-  const properties = await getAllProperties({
-    types: typesArray,
-    campuses: campusesArray,
-    location,
-  });
+  const [userFavorites, agentsList, properties] = await Promise.all([
+    user ? getFavorites() : Promise.resolve([]),
+    listAgents(),
+    getAllProperties({
+      types: typesArray,
+      campuses: campusesArray,
+      location,
+      budget,
+    }),
+  ]);
+  const favoriteIds = new Set(userFavorites.map((f: any) => f.property_id));
+  const verifiedAgentEmails = Array.from(
+    new Set(agentsList.map((a) => a.email).filter((e): e is string => Boolean(e)))
+  );
 
-  const activeFilters = [...(typesArray || []), ...(campusesArray || []), ...(location ? [location] : [])];
+  const activeFilters = [
+    ...(typesArray || []),
+    ...(campusesArray || []),
+    ...(location ? [location] : []),
+    ...(budget ? [`Ksh ${budget}`] : []),
+  ];
 
   return (
     <div className="container page-top">

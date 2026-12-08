@@ -40,6 +40,23 @@ export async function toggleFavorite(propertyId: number) {
   }
 }
 
+export async function isPropertyFavorited(propertyId: number, userId?: string | null): Promise<boolean> {
+  const uid = userId || (await getCurrentUser())?.id
+  if (!uid || !Number.isFinite(Number(propertyId))) return false
+  try {
+    const { data, error } = await db()
+      .from('favorites')
+      .select('id')
+      .eq('user_id', String(uid))
+      .eq('property_id', Number(propertyId))
+      .maybeSingle()
+    if (error) return false
+    return Boolean(data)
+  } catch {
+    return false
+  }
+}
+
 export async function getFavorites() {
   const user = await getCurrentUser()
   if (!user) return []

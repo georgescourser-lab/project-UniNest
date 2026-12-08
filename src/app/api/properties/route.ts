@@ -9,6 +9,7 @@ export async function GET(req: NextRequest) {
     const type = searchParams.get('type');
     const campus = searchParams.get('campus');
     const location = searchParams.get('location') || undefined;
+    const budget = searchParams.get('budget') || undefined;
 
     const typesArray = type && type !== 'Any' ? [type] : undefined;
     const campusesArray = campus && campus !== 'Any' ? [campus] : undefined;
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
       types: typesArray,
       campuses: campusesArray,
       location,
+      budget,
     });
 
     return NextResponse.json({

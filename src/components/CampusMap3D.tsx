@@ -232,11 +232,14 @@ export default function CampusMap3D() {
       canvas.addEventListener('pointerleave', onLeave);
       canvas.addEventListener('click', onClick);
 
-      // Size
+      // Size (cached to avoid getBoundingClientRect() layout thrashing inside rAF)
+      let viewW = 1, viewH = 1;
       const resize = () => {
         const r = wrap.getBoundingClientRect();
-        renderer.setSize(r.width, r.height, false);
-        camera.aspect = r.width / Math.max(1, r.height);
+        viewW = Math.max(1, r.width);
+        viewH = Math.max(1, r.height);
+        renderer.setSize(viewW, viewH, false);
+        camera.aspect = viewW / viewH;
         // Portrait screens: turn the map so its long axis runs down the screen, and enlarge the pins.
         const portrait = camera.aspect < 0.9;
         world.rotation.y = portrait ? Math.PI / 2 : 0;
@@ -298,8 +301,7 @@ export default function CampusMap3D() {
           const el = labelsRef.current[i];
           if (el) {
             p.group.getWorldPosition(tmp); tmp.y += 1.5 * pinScale; tmp.project(camera);
-            const r = canvas.getBoundingClientRect();
-            el.style.transform = `translate(-50%, -100%) translate(${((tmp.x + 1) / 2) * r.width}px, ${((1 - tmp.y) / 2) * r.height}px)`;
+            el.style.transform = `translate(-50%, -100%) translate(${((tmp.x + 1) / 2) * viewW}px, ${((1 - tmp.y) / 2) * viewH}px)`;
             el.style.opacity = drop >= 0.6 ? '1' : '0';
           }
         });

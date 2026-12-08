@@ -178,7 +178,7 @@ export default function PropertyInquiryForm({
           <button type="submit" disabled={isPending} className="btn btn-accent btn-lg btn-block" style={{ marginTop: '0.25rem' }}>
             {isPending ? 'Routing to agent…' : 'Submit viewing request'}
           </button>
-          <p className="hint" style={{ textAlign: 'center' }}>Free · No deposit before viewing · Agent confirms within hours</p>
+          <p className="hint" style={{ textAlign: 'center' }}>Small viewing fee payable before service · No rent deposit before viewing · Agent confirms within hours</p>
         </form>
       )}
     </div>

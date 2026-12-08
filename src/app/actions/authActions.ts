@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { ensureUserInSupabase, normalizeUserUuid } from '@/lib/supabaseUsers'
+import { findAgentByEmail } from '@/lib/access'
 import {
   SESSION_COOKIE_NAME,
   type SessionUser,
@@ -14,14 +15,8 @@ import {
   writeSessionCookies,
 } from '@/lib/session'
 
-const VERIFIED_AGENT_EMAILS = [
-  'georgescourser@gmail.com',
-  'oderocarilus@gmail.com',
-]
-
 export async function isVerifiedAgentEmail(email?: string | null): Promise<boolean> {
-  if (!email) return false
-  return VERIFIED_AGENT_EMAILS.includes(email.trim().toLowerCase())
+  return Boolean(await findAgentByEmail(email))
 }
 
 /** Issue the signed session. Only call after Supabase Auth has verified the identity. */
@@ -58,7 +53,15 @@ export async function syncUserSession(input: { accessToken?: string | null } & R
   const verified = await verifySupabaseAccessToken(input?.accessToken)
   if (!verified) return { success: false, error: 'Session could not be verified.' }
   if (!(await setSessionCookie(verified))) return { success: false, error: 'Session could not be saved.' }
-  return { success: true, user: verified }
+  const agent = await findAgentByEmail(verified.email)
+  return {
+    success: true,
+    user: {
+      ...verified,
+      role: agent ? ('agent' as const) : ('student' as const),
+      isVerifiedAgent: Boolean(agent),
+    },
+  }
 }
 
 export async function clearUserSession() {
@@ -106,87 +109,22 @@ export async function logout() {
   redirect('/login')
 }
 
-export async function sendMagicLinkAction(email: string, origin: string, next: string) {
-  const supabase = await createClient()
-  const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(next)}`
+const GOOGLE_ONLY_ERROR = 'Only Google sign-in is enabled. Please continue with Google.'
 
-  const { error } = await supabase.auth.signInWithOtp({
-    email: email.trim().toLowerCase(),
-    options: {
-      emailRedirectTo: redirectTo,
-      shouldCreateUser: true,
-    },
-  })
-
-  if (error) {
-    return { error: error.message }
-  }
-
-  return { success: true }
+export async function sendMagicLinkAction(_email: string, _origin: string, _next: string) {
+  return { error: GOOGLE_ONLY_ERROR }
 }
 
-export async function sendEmailOtpAction(userEmail: string) {
-  const cleanEmail = userEmail.trim().toLowerCase()
-  const supabase = await createClient()
-
-  // 1. Send the 6-digit OTP to any email (including custom @uni-nest.app email)
-  const { data, error } = await supabase.auth.signInWithOtp({
-    email: cleanEmail,
-    options: {
-      shouldCreateUser: true,
-    },
-  })
-
-  if (error) {
-    return { error: error.message }
-  }
-
-  return { success: true, data }
+export async function sendEmailOtpAction(_userEmail: string) {
+  return { error: GOOGLE_ONLY_ERROR }
 }
 
 export async function verifyEmailOtpAction(
-  userEmail: string,
-  sixDigitCode: string,
-  otpType: 'email' | 'signup' = 'email'
+  _userEmail: string,
+  _sixDigitCode: string,
+  _otpType: 'email' | 'signup' = 'email'
 ) {
-  const cleanEmail = userEmail.trim().toLowerCase()
-  const cleanToken = sixDigitCode.trim()
-  const supabase = await createClient()
-
-  // 2. Verify the 6-digit code when the user types it in
-  let { data: sessionData, error: verifyError } = await supabase.auth.verifyOtp({
-    email: cleanEmail,
-    token: cleanToken,
-    type: otpType,
-  })
-
-  // Fallback between 'email' and 'signup' in case OTP was triggered via the other method
-  if (verifyError) {
-    const fallbackType = otpType === 'email' ? 'signup' : 'email'
-    const fallbackRes = await supabase.auth.verifyOtp({
-      email: cleanEmail,
-      token: cleanToken,
-      type: fallbackType,
-    })
-    if (!fallbackRes.error && fallbackRes.data) {
-      sessionData = fallbackRes.data
-      verifyError = null
-    }
-  }
-
-  if (verifyError) {
-    return { error: verifyError.message }
-  }
-
-  if (sessionData?.user) {
-    await setSessionCookie({
-      id: sessionData.user.id,
-      email: sessionData.user.email || cleanEmail,
-      name: sessionData.user.user_metadata?.full_name || cleanEmail.split('@')[0],
-    })
-  }
-
-  return { success: true, session: sessionData?.session, user: sessionData?.user }
+  return { error: GOOGLE_ONLY_ERROR }
 }
 
 export async function getGoogleOAuthUrl(origin: string, next: string) {
@@ -214,38 +152,10 @@ export async function getGoogleOAuthUrl(origin: string, next: string) {
   return { url: data.url }
 }
 
-export async function sendPhoneOtpAction(phone: string) {
-  const supabase = await createClient()
-  const { error } = await supabase.auth.signInWithOtp({
-    phone: phone.trim(),
-  })
-
-  if (error) {
-    return { error: error.message }
-  }
-
-  return { success: true }
+export async function sendPhoneOtpAction(_phone: string) {
+  return { error: GOOGLE_ONLY_ERROR }
 }
 
-export async function verifyPhoneOtpAction(phone: string, token: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase.auth.verifyOtp({
-    phone: phone.trim(),
-    token: token.trim(),
-    type: 'sms',
-  })
-
-  if (error) {
-    return { error: error.message }
-  }
-
-  if (data?.user) {
-    await setSessionCookie({
-      id: data.user.id,
-      email: data.user.email || phone,
-      name: data.user.user_metadata?.full_name || phone
-    })
-  }
-
-  return { success: true, user: data.user }
+export async function verifyPhoneOtpAction(_phone: string, _token: string) {
+  return { error: GOOGLE_ONLY_ERROR }
 }

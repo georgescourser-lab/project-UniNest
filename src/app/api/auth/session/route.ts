@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { ensureUserInSupabase } from '@/lib/supabaseUsers';
-import { getCurrentUser } from '@/app/actions/authActions';
+import { findAgentByEmail, getSessionContext } from '@/lib/access';
 import { clearSessionCookies, verifySupabaseAccessToken, writeSessionCookies } from '@/lib/session';
 
 /**
@@ -27,7 +27,15 @@ export async function POST(req: NextRequest) {
 
     await ensureUserInSupabase(user).catch(() => {});
     writeSessionCookies(await cookies(), user);
-    return NextResponse.json({ success: true, user });
+    const agent = await findAgentByEmail(user.email);
+    return NextResponse.json({
+      success: true,
+      user: {
+        ...user,
+        role: agent ? ('agent' as const) : ('student' as const),
+        isVerifiedAgent: Boolean(agent),
+      },
+    });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Failed to sync session' }, { status: 500 });
   }
@@ -35,9 +43,17 @@ export async function POST(req: NextRequest) {
 
 /** GET → the verified signed-in user (or null), for static pages to reconcile their UI. */
 export async function GET() {
-  const user = await getCurrentUser().catch(() => null);
+  const { user, agent, role } = await getSessionContext().catch(() => ({
+    user: null,
+    agent: null,
+    role: 'student' as const,
+  }));
   return NextResponse.json(
-    { user: user ? { id: user.id, email: user.email, name: user.name } : null },
+    {
+      user: user
+        ? { id: user.id, email: user.email, name: user.name, role, isVerifiedAgent: Boolean(agent) }
+        : null,
+    },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }

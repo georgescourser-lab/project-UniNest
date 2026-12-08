@@ -1,30 +1,10 @@
 import Link from 'next/link';
-import { createClient } from '@/utils/supabase/server';
-import { getCurrentUser } from '@/app/actions/authActions';
-import { verifyAgentAccess } from '@/app/actions/propertyActions';
+import { getSessionContext, listAgentsWithCounts } from '@/lib/access';
+import { buildWhatsAppUrl } from '@/lib/whatsapp';
 import PostHouseButton from '@/components/PostHouseButton';
 import { ArrowUpRight, Star } from '@/components/Icons';
 
-const FALLBACK_AGENTS = [
-  {
-    id: 1,
-    name: 'George Scourser',
-    email: 'georgescourser@gmail.com',
-    image: '/images/agent-george.jpg',
-    rating: 5.0,
-    reviews: 24,
-    listings_count: 8,
-  },
-  {
-    id: 2,
-    name: 'Odero Carilus',
-    email: 'oderocarilus@gmail.com',
-    image: '/images/odero.jpg',
-    rating: 5.0,
-    reviews: 19,
-    listings_count: 12,
-  },
-];
+export const dynamic = 'force-dynamic';
 
 function VerifiedSeal() {
   return (
@@ -42,20 +22,14 @@ function VerifiedSeal() {
 }
 
 export default async function AgentsPage() {
-  const supabase = await createClient();
-  const [user, { data: agentsData }] = await Promise.all([
-    getCurrentUser(),
-    supabase.from('agents').select('*').order('name', { ascending: true }),
+  const [{ user, agent: currentAgent }, agents] = await Promise.all([
+    getSessionContext(),
+    listAgentsWithCounts(),
   ]);
 
-  const { isVerified: isVerifiedAgent } = await verifyAgentAccess(user?.email);
-  const agents = agentsData && agentsData.length > 0 ? agentsData : FALLBACK_AGENTS;
+  const isVerifiedAgent = Boolean(currentAgent);
   const verifiedAgentEmails = Array.from(
-    new Set([
-      'georgescourser@gmail.com',
-      'oderocarilus@gmail.com',
-      ...agents.map((a: any) => a.email).filter(Boolean),
-    ])
+    new Set(agents.map((a) => a.email).filter((e): e is string => Boolean(e)))
   );
 
   return (
@@ -84,40 +58,56 @@ export default async function AgentsPage() {
       </header>
 
       <div className="agents-grid">
-        {agents.map((agent: any, i: number) => (
-          <article key={agent.id} className="agent-card" data-reveal style={{ ['--d' as any]: i * 90 }}>
-            <img
-              src={
-                agent.image ||
-                (agent.name?.toLowerCase().includes('odero') ? '/images/odero.jpg' : '/images/agent-george.jpg')
-              }
-              alt={agent.name || 'Agent'}
-              loading="lazy"
-            />
-            <VerifiedSeal />
-            <div className="agent-card-body">
-              <span className="eyebrow on-night">Campus partner · No. {String(i + 1).padStart(2, '0')}</span>
-              <h3>{agent.name}</h3>
-              <div className="agent-stats">
-                <span>
-                  <strong className="row" style={{ gap: '0.3rem' }}>
-                    <Star size={14} /> {Number(agent.rating ?? 5).toFixed(1)}
-                  </strong>
-                  {agent.reviews ?? 0} reviews
-                </span>
-                <span>
-                  <strong>{agent.listings_count ?? 0}</strong>
-                  listings
-                </span>
+        {agents.map((agent, i) => {
+          const waUrl = buildWhatsAppUrl(
+            agent.whatsapp,
+            `Hi ${agent.name}, I found you on UniNest and would like to inquire about student housing.`
+          );
+          return (
+            <article key={agent.id} className="agent-card" data-reveal style={{ ['--d' as any]: i * 90 }}>
+              <img
+                src={
+                  agent.image ||
+                  (agent.name?.toLowerCase().includes('odero') ? '/images/odero.jpg' : '/images/agent-george.jpg')
+                }
+                alt={agent.name || 'Agent'}
+                loading="lazy"
+              />
+              <VerifiedSeal />
+              <div className="agent-card-body">
+                <span className="eyebrow on-night">Campus partner · No. {String(i + 1).padStart(2, '0')}</span>
+                <h3>{agent.name}</h3>
+                <div className="agent-stats">
+                  <span>
+                    <strong className="row" style={{ gap: '0.3rem' }}>
+                      <Star size={14} /> {Number(agent.rating ?? 5).toFixed(1)}
+                    </strong>
+                    {agent.reviews ?? 0} reviews
+                  </span>
+                  <span>
+                    <strong>{agent.listings_count ?? 0}</strong>
+                    listings
+                  </span>
+                </div>
+                <div className="agent-actions" style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <Link href="/search" className="btn btn-accent btn-sm">
+                    View listings <ArrowUpRight size={14} />
+                  </Link>
+                  {waUrl && (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-sm"
+                    >
+                      WhatsApp <ArrowUpRight size={14} />
+                    </a>
+                  )}
+                </div>
               </div>
-              <div className="agent-actions">
-                <Link href="/search" className="btn btn-accent btn-sm">
-                  View listings <ArrowUpRight size={14} />
-                </Link>
-              </div>
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
 
         <div className="join-card" data-reveal style={{ ['--d' as any]: agents.length * 90 }}>
           <span className="eyebrow">Join the network</span>

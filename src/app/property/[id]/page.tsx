@@ -3,10 +3,11 @@ import PropertyInquiryForm from './PropertyInquiryForm';
 import FavoriteButton from '@/components/FavoriteButton';
 import { redirect } from 'next/navigation';
 import { deleteProperty, getPropertyById, markPropertyAsSold } from '@/app/actions/propertyActions';
-import { getCurrentUser } from '@/app/actions/authActions';
-import { getFavorites } from '@/app/actions/favoriteActions';
+import { getSessionContext } from '@/lib/access';
+import { isPropertyFavorited } from '@/app/actions/favoriteActions';
+import { buildWhatsAppUrl } from '@/lib/whatsapp';
 import { PinMark } from '@/components/Logo';
-import { ArrowLeft, Check, MapPin, Shield } from '@/components/Icons';
+import { ArrowLeft, ArrowUpRight, Check, MapPin, Shield } from '@/components/Icons';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,19 +18,13 @@ type PageProps = {
 export default async function PropertyDetailPage({ params }: PageProps) {
   const { id } = await params;
   const propertyIdNum = parseInt(id);
-  const [user, propertyData] = await Promise.all([
-    getCurrentUser(),
+  const [{ user, agent }, propertyData] = await Promise.all([
+    getSessionContext(),
     getPropertyById(propertyIdNum),
   ]);
 
-  let isFavorite = false;
-  if (user) {
-    const userFavorites = await getFavorites();
-    isFavorite = userFavorites.some((f: any) => f.property_id === propertyIdNum);
-  }
-
-  const verifiedAgentEmails = ['georgescourser@gmail.com', 'oderocarilus@gmail.com'];
-  const isAdmin = user ? verifiedAgentEmails.includes((user.email || '').trim().toLowerCase()) : false;
+  const isFavorite = user ? await isPropertyFavorited(propertyIdNum, user.id) : false;
+  const isAdmin = Boolean(agent);
 
   const property = propertyData;
 
@@ -57,6 +52,10 @@ export default async function PropertyDetailPage({ params }: PageProps) {
   ];
   const shown = media.slice(0, 5);
   const extra = media.length - shown.length;
+  const agentWaUrl = buildWhatsAppUrl(
+    property.agents?.whatsapp,
+    `Hi ${property.agents?.name || 'Agent'}, I'm interested in "${property.title}" (Ref ${property.id.toString().padStart(4, '0')}) on UniNest.`
+  );
 
   return (
     <div className="property-detail-layout container">
@@ -173,12 +172,24 @@ export default async function PropertyDetailPage({ params }: PageProps) {
           <div className="booking-card">
             <div className="booking-head">
               {property.agents ? (
-                <div className="booking-agent">
-                  <img src={property.agents.image || '/images/agent-1.svg'} alt={property.agents.name || 'Agent'} />
-                  <div>
-                    <strong>{property.agents.name}</strong>
-                    <span>Authorized UniNest campus partner · {property.agents.listings_count} listings</span>
+                <div className="booking-agent" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <img src={property.agents.image || '/images/agent-1.svg'} alt={property.agents.name || 'Agent'} />
+                    <div>
+                      <strong>{property.agents.name}</strong>
+                      <span>Authorized UniNest campus partner · {property.agents.listings_count} listings</span>
+                    </div>
                   </div>
+                  {agentWaUrl && (
+                    <a
+                      href={agentWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-sm"
+                    >
+                      WhatsApp agent <ArrowUpRight size={14} />
+                    </a>
+                  )}
                 </div>
               ) : (
                 <div className="booking-agent">

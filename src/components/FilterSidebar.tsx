@@ -5,10 +5,22 @@ import { FormEvent } from 'react'
 
 const TYPES = ['2 Bedroom', '1 Bedroom', 'Studio', 'Bedsitter', 'Single Room']
 const CAMPUSES: [string, string][] = [
-  ['KU', 'KU Main'],
+  ['KU', 'KU'],
   ['UoN', 'UoN'],
   ['JKUAT', 'JKUAT'],
   ['Strathmore', 'Strathmore'],
+  ['USIU', 'USIU'],
+  ['Daystar', 'Daystar'],
+  ['Moi', 'Moi'],
+  ['Egerton', 'Egerton'],
+  ['MKU', 'MKU'],
+]
+const BUDGETS: [string, string][] = [
+  ['', 'Any budget'],
+  ['0-5000', 'Ksh 0 – 5,000'],
+  ['5000-10000', 'Ksh 5,000 – 10,000'],
+  ['10000-15000', 'Ksh 10,000 – 15,000'],
+  ['15000+', 'Ksh 15,000+'],
 ]
 
 export default function FilterSidebar() {
@@ -17,7 +29,13 @@ export default function FilterSidebar() {
 
   const currentTypes = searchParams.getAll('type')
   const currentCampuses = searchParams.getAll('campus')
-  const hasFilters = currentTypes.length > 0 || currentCampuses.length > 0 || !!searchParams.get('location')
+  const currentLocation = searchParams.get('location') || ''
+  const currentBudget = searchParams.get('budget') || ''
+  const hasFilters =
+    currentTypes.length > 0 ||
+    currentCampuses.length > 0 ||
+    !!currentLocation ||
+    !!currentBudget
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -30,6 +48,11 @@ export default function FilterSidebar() {
 
     const campuses = formData.getAll('campus')
     campuses.forEach(c => params.append('campus', c as string))
+
+    const budget = String(formData.get('budget') || '').trim()
+    if (budget) params.set('budget', budget)
+
+    if (currentLocation) params.set('location', currentLocation)
 
     router.push(`/search?${params.toString()}`)
   }
@@ -59,6 +82,18 @@ export default function FilterSidebar() {
               </label>
             ))}
           </div>
+        </fieldset>
+
+        <fieldset className="filter-group" style={{ border: 0, padding: 0, margin: 0 }}>
+          <h4>Monthly budget</h4>
+          <label className="field" style={{ marginTop: '0.25rem' }}>
+            <span className="sr-only">Monthly budget</span>
+            <select name="budget" defaultValue={currentBudget} aria-label="Monthly budget">
+              {BUDGETS.map(([val, label]) => (
+                <option key={val || 'any'} value={val}>{label}</option>
+              ))}
+            </select>
+          </label>
         </fieldset>
 
         <div className="filter-actions">

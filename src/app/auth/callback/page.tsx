@@ -15,12 +15,12 @@ function resolveNextDestination(queryNext: string | null): string {
 
 function friendlyError(raw: string): string {
   const lower = raw.toLowerCase();
-  if (raw === 'access_denied') return 'Google sign-in was cancelled. Try again, or sign in with an email code.';
+  if (raw === 'access_denied') return 'Google sign-in was cancelled. Please try again.';
   if (lower.includes('unable to exchange external code') || lower.includes('4/0a')) {
-    return 'Google could not complete the sign-in right now. Use the email code option on the sign-in page instead.';
+    return 'Google could not complete the sign-in right now. Please try signing in with Google again.';
   }
   if (lower.includes('code verifier') || lower.includes('pkce')) {
-    return 'This sign-in link was opened in a different browser or expired. Please start the sign-in again.';
+    return 'This sign-in session expired or was opened in a different browser. Please start Google sign-in again.';
   }
   return raw;
 }

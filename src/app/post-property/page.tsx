@@ -6,13 +6,12 @@ import { getCurrentUser } from '@/app/actions/authActions';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-
-const FALLBACK_VERIFIED_EMAILS = ['georgescourser@gmail.com', 'oderocarilus@gmail.com'];
+import { formatWhatsAppDisplay } from '@/lib/whatsapp';
 
 export default function PostPropertyPage() {
   const [state, formAction, pending] = useActionState(addProperty, null);
   const [agents, setAgents] = useState<any[]>([]);
-  const { user, isLoading, logout } = useAuth();
+  const { user, isLoading, isVerifiedAgent, logout } = useAuth();
   const router = useRouter();
 
   const [checkingAccess, setCheckingAccess] = useState(true);
@@ -48,7 +47,7 @@ export default function PostPropertyPage() {
         setActiveEmail(resolvedEmail);
 
         const access = await verifyAgentAccess(resolvedEmail).catch(() => ({
-          isVerified: FALLBACK_VERIFIED_EMAILS.includes(resolvedEmail),
+          isVerified: false,
           agent: null,
         }));
 
@@ -61,20 +60,18 @@ export default function PostPropertyPage() {
               email: resolvedEmail,
             }
           );
-        } else {
+        } else if (isVerifiedAgent) {
           const matchedFromList = agentsData.find(
             (a: any) => a.email && a.email.trim().toLowerCase() === resolvedEmail
           );
-          if (matchedFromList || FALLBACK_VERIFIED_EMAILS.includes(resolvedEmail)) {
-            setVerifiedAgent(
-              matchedFromList || {
-                name: resolvedEmail.split('@')[0],
-                email: resolvedEmail,
-              }
-            );
-          } else {
-            setVerifiedAgent(null);
-          }
+          setVerifiedAgent(
+            matchedFromList || {
+              name: resolvedEmail.split('@')[0],
+              email: resolvedEmail,
+            }
+          );
+        } else {
+          setVerifiedAgent(null);
         }
       } finally {
         if (!cancelled) {
@@ -260,9 +257,14 @@ export default function PostPropertyPage() {
                 <span>Assign verified agent</span>
                 <select name="agent_id" defaultValue={verifiedAgent?.id ? String(verifiedAgent.id) : ''}>
                   <option value="">Select agent…</option>
-                  {agents.map(agent => (
-                    <option key={agent.id} value={agent.id}>{agent.name} (WhatsApp: {agent.whatsapp})</option>
-                  ))}
+                  {agents.map(agent => {
+                    const wa = formatWhatsAppDisplay(agent.whatsapp);
+                    return (
+                      <option key={agent.id} value={agent.id}>
+                        {wa ? `${agent.name} (WhatsApp: ${wa})` : agent.name}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
 

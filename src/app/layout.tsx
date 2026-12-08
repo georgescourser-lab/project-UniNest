@@ -4,7 +4,7 @@ import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import SiteNav from "@/components/SiteNav";
 import { AuthProvider } from "@/context/AuthContext";
-import { getCurrentUser } from "@/app/actions/authActions";
+import { getSessionContext } from "@/lib/access";
 import LiveDataSync from "@/components/LiveDataSync";
 import Motion from "@/components/Motion";
 import Logo from "@/components/Logo";
@@ -47,9 +47,16 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const sessionUser = await getCurrentUser();
+  const { user: sessionUser, agent, role } = await getSessionContext();
   const initialUser = sessionUser
-    ? { id: sessionUser.id, email: sessionUser.email, name: sessionUser.name, user_metadata: { full_name: sessionUser.name, display_name: sessionUser.name } }
+    ? {
+        id: sessionUser.id,
+        email: sessionUser.email,
+        name: sessionUser.name,
+        role,
+        isVerifiedAgent: Boolean(agent),
+        user_metadata: { full_name: sessionUser.name, display_name: sessionUser.name },
+      }
     : null;
   return (
     <html lang="en" className={`${bricolage.variable} ${geist.variable} ${geistMono.variable}`}>
@@ -109,7 +116,7 @@ export default async function RootLayout({
                       Instagram Reels <span className="footer-social-badge">VIEW</span>
                     </a>
                   </li>
-                  <li><a href="#">Agent Mediation Code</a></li>
+                  <li><Link href="/mediation-code">Agent Mediation Code</Link></li>
                 </ul>
               </div>
             </div>
@@ -123,8 +130,8 @@ export default async function RootLayout({
             <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
               <div>&copy; 2026 UniNest&trade; · Built for Kenyan campuses</div>
               <div className="footer-bottom-center">
-                <a href="#">Terms of Service</a>
-                <a href="#">Privacy Policy (Contact Shield)</a>
+                <Link href="/terms">Terms of Service</Link>
+                <Link href="/privacy">Privacy Policy (Contact Shield)</Link>
               </div>
               <div className="footer-social-icons">
                 <a href="https://www.instagram.com/uninest.ke?psln=MWNuZTA1Zm5wY21jZg==" target="_blank" rel="noopener noreferrer" className="footer-social-icon" aria-label="Instagram">

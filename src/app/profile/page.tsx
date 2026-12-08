@@ -1,8 +1,9 @@
 import Link from 'next/link';
-import { getCurrentUser, logout } from '@/app/actions/authActions';
+import { logout } from '@/app/actions/authActions';
 import { getFavorites } from '@/app/actions/favoriteActions';
-import { verifyAgentAccess } from '@/app/actions/propertyActions';
+import { getSessionContext } from '@/lib/access';
 import { listInquiries } from '@/lib/cloudStore';
+import AgentProfileSettings from '@/components/AgentProfileSettings';
 import { redirect } from 'next/navigation';
 import { ArrowUpRight } from '@/components/Icons';
 
@@ -18,17 +19,17 @@ function greeting() {
 }
 
 export default async function ProfilePage() {
-  const user = await getCurrentUser();
+  const { user, agent } = await getSessionContext();
 
   if (!user) {
     redirect('/login?next=/profile');
   }
 
   const email = user.email || '';
-  const displayName = user.user_metadata?.full_name || email.split('@')[0] || 'Student';
-  const [favorites, { isVerified: isVerifiedAgent }, myInquiries] = await Promise.all([
+  const displayName = user.name || email.split('@')[0] || 'Student';
+  const isVerifiedAgent = Boolean(agent);
+  const [favorites, myInquiries] = await Promise.all([
     getFavorites(),
-    verifyAgentAccess(email),
     listInquiries({ clientEmail: email, userId: String(user.id) }).catch(() => []),
   ]);
 
@@ -70,6 +71,8 @@ export default async function ProfilePage() {
           </Link>
         )}
       </div>
+
+      {agent && <AgentProfileSettings agent={agent} />}
 
       <section>
         <div className="rail-head" style={{ marginBottom: '1.5rem' }}>

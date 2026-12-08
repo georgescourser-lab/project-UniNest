@@ -50,7 +50,33 @@ export async function getAgents() {
 // Reading listings
 // ---------------------------------------------------------------------------------------
 
-export async function getAllProperties(filters?: { types?: string[]; campuses?: string[]; location?: string }) {
+function normalizePropertyType(val: string): string {
+  return val.toLowerCase().replace(/[\s-]+/g, ' ').trim()
+}
+
+function parseMonthlyRent(rent?: string | null): number | null {
+  const digits = String(rent || '').replace(/[^\d]/g, '')
+  if (!digits) return null
+  const num = Number(digits)
+  return Number.isFinite(num) ? num : null
+}
+
+function matchesBudget(rent: string | null | undefined, budget: string): boolean {
+  const amount = parseMonthlyRent(rent)
+  if (amount == null) return false
+  if (budget === '0-5000') return amount <= 5000
+  if (budget === '5000-10000') return amount >= 5000 && amount <= 10000
+  if (budget === '10000-15000') return amount >= 10000 && amount <= 15000
+  if (budget === '15000+') return amount >= 15000
+  return true
+}
+
+export async function getAllProperties(filters?: {
+  types?: string[]
+  campuses?: string[]
+  location?: string
+  budget?: string
+}) {
   let list: CloudProperty[] = []
   try {
     list = await listActiveProperties()
@@ -60,13 +86,15 @@ export async function getAllProperties(filters?: { types?: string[]; campuses?: 
   }
 
   if (filters?.types?.length) {
-    const allowed = new Set(filters.types.map((t) => t.toLowerCase()))
-    list = list.filter((p) => allowed.has(String(p.type || '').toLowerCase()))
+    const allowed = new Set(filters.types.map((t) => normalizePropertyType(t)))
+    list = list.filter((p) => allowed.has(normalizePropertyType(String(p.type || ''))))
   }
 
   const terms = [
     ...(filters?.campuses || []).map((c) => c.toLowerCase()),
-    ...(filters?.location?.trim() ? [filters.location.trim().toLowerCase()] : []),
+    ...(filters?.location?.trim() && filters.location.trim().toLowerCase() !== 'other'
+      ? [filters.location.trim().toLowerCase()]
+      : []),
   ]
   if (terms.length) {
     list = list.filter((p) => {
@@ -74,6 +102,11 @@ export async function getAllProperties(filters?: { types?: string[]; campuses?: 
       return terms.some((t) => hay.includes(t))
     })
   }
+
+  if (filters?.budget?.trim()) {
+    list = list.filter((p) => matchesBudget(p.rent, filters.budget!.trim()))
+  }
+
   return list
 }
 

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 export default function NavLinks({ isLoggedIn = false, isAdmin = false }: { isLoggedIn?: boolean; isAdmin?: boolean }) {
+  void isAdmin;
   const pathname = usePathname();
   const isActive = (href: string) => {
     if (href === '/') return pathname === '/';
@@ -19,6 +20,9 @@ export default function NavLinks({ isLoggedIn = false, isAdmin = false }: { isLo
       <Link href="/agents" className={cls('/agents')} aria-current={aria('/agents')}>Agents</Link>
       <a href="/marketplace.html" className={pathname?.startsWith('/marketplace') ? 'active' : ''}>Marketplace</a>
       <Link href="/sold" className={cls('/sold')} aria-current={aria('/sold')}>Sold</Link>
+      {isLoggedIn && (
+        <Link href="/favorites" className={cls('/favorites')} aria-current={aria('/favorites')}>Saved</Link>
+      )}
     </div>
   );
 }

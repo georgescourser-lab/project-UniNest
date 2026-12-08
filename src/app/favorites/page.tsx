@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { getFavorites } from '@/app/actions/favoriteActions';
 import { getCurrentUser } from '@/app/actions/authActions';
-import { FALLBACK_PROPERTIES } from '@/data/fallbackProperties';
 import { redirect } from 'next/navigation';
 import PropertyCard from '@/components/PropertyCard';
 import { ArrowRight } from '@/components/Icons';
@@ -18,7 +17,7 @@ export default async function FavoritesPage() {
   const userId = user.id;
   const favorites = await getFavorites();
   const properties = favorites
-    .map((f: any) => f.properties || FALLBACK_PROPERTIES.find(p => p.id === f.property_id))
+    .map((f: any) => f.properties)
     .filter(Boolean);
 
   return (

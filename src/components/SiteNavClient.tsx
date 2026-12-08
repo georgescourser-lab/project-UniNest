@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useAuth, checkIsVerifiedAgent } from '@/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
 
 interface SiteNavClientProps {
   serverUser: {
@@ -17,17 +17,16 @@ export default function SiteNavClient({
   serverUser,
   serverIsVerifiedAgent,
 }: SiteNavClientProps) {
-  const { user, logout } = useAuth();
+  const { user, isVerifiedAgent: contextIsAgent, logout } = useAuth();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const activeUser = mounted ? user || serverUser : serverUser;
+  const activeUser = mounted ? user : serverUser;
   const activeEmail = activeUser?.email || '';
-  const isVerifiedAgent =
-    serverIsVerifiedAgent || (mounted && checkIsVerifiedAgent(activeEmail));
+  const isVerifiedAgent = activeUser ? (mounted ? contextIsAgent : serverIsVerifiedAgent) : false;
   const displayName =
     (activeUser as any)?.name ||
     (activeUser as any)?.user_metadata?.full_name ||

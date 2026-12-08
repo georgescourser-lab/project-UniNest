@@ -18,6 +18,8 @@ export type AuthUser = {
   id: string
   email: string
   name?: string
+  role?: 'agent' | 'student'
+  isVerifiedAgent?: boolean
   user_metadata?: {
     full_name?: string
     display_name?: string
@@ -83,10 +85,23 @@ export function getStoredUser(): AuthUser | null {
   }
 }
 
-function toAuthUser(u: { id: string; email: string; name?: string }): AuthUser {
+function toAuthUser(u: {
+  id: string
+  email: string
+  name?: string
+  role?: 'agent' | 'student'
+  isVerifiedAgent?: boolean
+}): AuthUser {
   const email = String(u.email).toLowerCase()
   const name = u.name || email.split('@')[0]
-  return { id: u.id, email, name, user_metadata: { full_name: name, display_name: name } }
+  return {
+    id: u.id,
+    email,
+    name,
+    role: u.role,
+    isVerifiedAgent: u.isVerifiedAgent,
+    user_metadata: { full_name: name, display_name: name },
+  }
 }
 
 type AuthContextValue = {
@@ -115,6 +130,8 @@ export function AuthProvider({
   const [isLoading, setIsLoading] = useState(!initialUser)
   const router = useRouter()
   const syncingRef = useRef<{ token: string; result: Promise<AuthUser | null> } | null>(null)
+  const userRef = useRef<AuthUser | null>(user)
+  userRef.current = user
 
   const completeSignIn = useCallback((accessToken: string) => {
     if (!accessToken) return Promise.resolve(null)
@@ -178,7 +195,7 @@ export function AuthProvider({
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token && !user) {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token && !userRef.current) {
         completeSignIn(session.access_token).then((u) => u && router.refresh())
       }
     })
@@ -232,7 +249,12 @@ export function AuthProvider({
     router.push('/login')
   }, [router])
 
-  const isVerifiedAgent = useMemo(() => checkIsVerifiedAgent(user?.email), [user])
+  const isVerifiedAgent = useMemo(() => {
+    if (!user) return false
+    if (typeof user.isVerifiedAgent === 'boolean') return user.isVerifiedAgent
+    if (user.role) return user.role === 'agent'
+    return checkIsVerifiedAgent(user.email)
+  }, [user])
 
   const value = useMemo<AuthContextValue>(
     () => ({

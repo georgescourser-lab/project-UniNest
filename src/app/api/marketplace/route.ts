@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
     const { agent } = await getSessionContext();
     const agentView = params.get('scope') === 'agent' && Boolean(agent);
 
-    const all = await listMarketplaceItems();
+    const all = await listMarketplaceItems(undefined, agentView);
     const removedRefs = all
       .filter((i) => i.status === 'Sold' || i.status === 'Rejected')
       .flatMap((i) => [String(i.id), i.listingRef].filter(Boolean));

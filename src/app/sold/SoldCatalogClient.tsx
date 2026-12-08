@@ -70,7 +70,7 @@ export default function SoldCatalogClient({
                   campus: inq.campus || 'Campus',
                   campusName: inq.campus || 'Campus Hub',
                   location: inq.preferredHub || 'Campus Handover Point',
-                  image: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80',
+                  image: '/images/property-2.svg',
                   listingRef: ref,
                   agentName: inq.agentName || 'Verified UniNest Agent',
                   soldAt: 'Handover Completed',
@@ -286,12 +286,11 @@ export default function SoldCatalogClient({
                 <article key={item.id} className="sold-card" data-reveal style={{ ['--d' as any]: (i % 4) * 60 }}>
                   <div className="media">
                     <img
-                      src={item.image || 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80'}
+                      src={item.image || '/images/property-2.svg'}
                       alt={item.title}
                       loading="lazy"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800&q=80';
+                        (e.target as HTMLImageElement).src = '/images/property-2.svg';
                       }}
                     />
                     <div className="top">
@@ -341,7 +340,7 @@ export default function SoldCatalogClient({
         <div className="modal-overlay" onClick={() => setSelectedListing(null)} role="dialog" aria-modal="true" aria-label={selectedListing.title}>
           <div className="uni-modal-dialog" style={{ maxWidth: '600px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-media">
-              <img src={selectedListing.image} alt={selectedListing.title} />
+              <img src={selectedListing.image || '/images/property-2.svg'} alt={selectedListing.title} />
               <button type="button" className="modal-close" onClick={() => setSelectedListing(null)} aria-label="Close">
                 &times;
               </button>

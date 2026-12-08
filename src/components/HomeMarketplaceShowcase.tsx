@@ -1,97 +1,130 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { MARKETPLACE_ITEMS, MarketplaceItem } from '@/data/marketplaceItems';
+import type { CloudMarketplaceItem } from '@/lib/cloudStore';
 import { RESET_EPOCH_ID } from '@/lib/constants';
 
 const CATEGORIES = ['All', 'Appliances', 'Furniture', 'Academic', 'Kitchen', 'Bedding'];
 
-export default function HomeMarketplaceShowcase() {
+type ShowcaseInput = MarketplaceItem | CloudMarketplaceItem;
+
+function normalizeShowcaseItem(item: ShowcaseInput): MarketplaceItem {
+  const anyItem = item as any;
+  return {
+    id: Number(anyItem.id),
+    title: anyItem.title || '',
+    category: anyItem.category || 'General',
+    price: anyItem.price || '',
+    originalPrice: anyItem.originalPrice ?? undefined,
+    condition: anyItem.condition || 'Gently Used',
+    campus: anyItem.campus || '',
+    campusName: anyItem.campusName || anyItem.campus || '',
+    location: anyItem.location || '',
+    image: anyItem.image || '',
+    sellerType: anyItem.sellerType || 'Student Seller',
+    listingRef: anyItem.listingRef || '',
+    agentName: anyItem.agentName || anyItem.assignedAgentName || undefined,
+    description: anyItem.description || '',
+    verifiedListing: Boolean(anyItem.verifiedListing ?? anyItem.status === 'Live'),
+    postedAt: anyItem.postedAt || 'Recently',
+  };
+}
+
+function getSoldRefs(): Set<string> {
+  const soldRefs = new Set<string>();
+  if (typeof window === 'undefined') return soldRefs;
+  try {
+    const rawSold = localStorage.getItem('uninest_sold_items');
+    if (rawSold) {
+      const soldArr = JSON.parse(rawSold);
+      if (Array.isArray(soldArr)) {
+        soldArr.forEach((s: any) => {
+          if (s.listingRef) soldRefs.add(String(s.listingRef));
+          if (s.id) soldRefs.add(String(s.id));
+        });
+      }
+    }
+    const rawDeleted = localStorage.getItem('uninest_deleted_marketplace_refs');
+    if (rawDeleted) {
+      const delArr = JSON.parse(rawDeleted);
+      if (Array.isArray(delArr)) {
+        delArr.forEach((r: any) => {
+          if (r) soldRefs.add(String(r));
+        });
+      }
+    }
+  } catch {}
+  return soldRefs;
+}
+
+function filterOutSold(items: ShowcaseInput[]): MarketplaceItem[] {
+  const soldRefs = getSoldRefs();
+  return items
+    .filter((item: any) => {
+      if (!item || Number(item.id) < RESET_EPOCH_ID) return false;
+      if (item.status && String(item.status).toLowerCase() !== 'live') {
+        return false;
+      }
+      if (item.listingRef && soldRefs.has(String(item.listingRef))) return false;
+      if (item.id && soldRefs.has(String(item.id))) return false;
+      return true;
+    })
+    .map(normalizeShowcaseItem);
+}
+
+export default function HomeMarketplaceShowcase({
+  initialItems,
+}: {
+  initialItems?: ShowcaseInput[];
+}) {
+  const hasInitial = Array.isArray(initialItems);
   const [activeCategory, setActiveCategory] = useState('All');
   const [selectedItem, setSelectedItem] = useState<MarketplaceItem | null>(null);
-  const [liveItems, setLiveItems] = useState<MarketplaceItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [liveItems, setLiveItems] = useState<MarketplaceItem[]>(() =>
+    hasInitial ? filterOutSold(initialItems) : []
+  );
+  const [isLoading, setIsLoading] = useState(!hasInitial);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    function getSoldRefs(): Set<string> {
-      const soldRefs = new Set<string>();
-      try {
-        const rawSold = localStorage.getItem('uninest_sold_items');
-        if (rawSold) {
-          const soldArr = JSON.parse(rawSold);
-          if (Array.isArray(soldArr)) {
-            soldArr.forEach((s: any) => {
-              if (s.listingRef) soldRefs.add(String(s.listingRef));
-              if (s.id) soldRefs.add(String(s.id));
-            });
-          }
+  const loadLiveMarketplace = useCallback(async () => {
+    let serverItems: ShowcaseInput[] = [];
+    let fetchedFromServer = false;
+    try {
+      const res = await fetch('/api/marketplace', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.removedRefs) && json.removedRefs.length > 0) {
+          try {
+            const existingDel = getSoldRefs();
+            json.removedRefs.forEach((r: string) => existingDel.add(String(r)));
+            localStorage.setItem(
+              'uninest_deleted_marketplace_refs',
+              JSON.stringify(Array.from(existingDel))
+            );
+          } catch {}
         }
-        const rawDeleted = localStorage.getItem('uninest_deleted_marketplace_refs');
-        if (rawDeleted) {
-          const delArr = JSON.parse(rawDeleted);
-          if (Array.isArray(delArr)) {
-            delArr.forEach((r: any) => {
-              if (r) soldRefs.add(String(r));
-            });
-          }
+        if (Array.isArray(json?.items)) {
+          serverItems = json.items;
+          fetchedFromServer = true;
+          try {
+            localStorage.setItem(
+              'uninest_posted_marketplace_items',
+              JSON.stringify(json.items)
+            );
+          } catch {}
         }
-      } catch {}
-      return soldRefs;
+      }
+    } catch (e) {
+      console.warn('Error fetching live marketplace items:', e);
     }
 
-    function filterOutSold(items: MarketplaceItem[]): MarketplaceItem[] {
-      const soldRefs = getSoldRefs();
-      return items.filter((item) => {
-        if (!item || Number(item.id) < RESET_EPOCH_ID) return false;
-        if ((item as any).status && (item as any).status.toLowerCase() !== 'live') {
-          return false;
-        }
-        if (item.listingRef && soldRefs.has(String(item.listingRef))) return false;
-        if (item.id && soldRefs.has(String(item.id))) return false;
-        return true;
-      });
+    if (fetchedFromServer) {
+      setLiveItems(filterOutSold(serverItems));
+      setIsLoading(false);
+      return;
     }
 
-    async function loadLiveMarketplace() {
-      let serverItems: MarketplaceItem[] = [];
-      let fetchedFromServer = false;
-      try {
-        const res = await fetch('/api/marketplace', { cache: 'no-store' });
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json?.removedRefs) && json.removedRefs.length > 0) {
-            try {
-              const existingDel = getSoldRefs();
-              json.removedRefs.forEach((r: string) => existingDel.add(String(r)));
-              localStorage.setItem(
-                'uninest_deleted_marketplace_refs',
-                JSON.stringify(Array.from(existingDel))
-              );
-            } catch {}
-          }
-          if (Array.isArray(json?.items)) {
-            serverItems = json.items;
-            fetchedFromServer = true;
-            try {
-              localStorage.setItem(
-                'uninest_posted_marketplace_items',
-                JSON.stringify(json.items)
-              );
-            } catch {}
-          }
-        }
-      } catch (e) {
-        console.warn('Error fetching live marketplace items:', e);
-      }
-
-      if (!cancelled && fetchedFromServer) {
-        setLiveItems(filterOutSold(serverItems));
-        setIsLoading(false);
-        return;
-      }
-
+    if (!hasInitial) {
       let localItems: MarketplaceItem[] = [];
       try {
         const stored =
@@ -107,15 +140,20 @@ export default function HomeMarketplaceShowcase() {
         console.warn('Error loading marketplace items:', e);
       }
 
-      if (!cancelled) {
-        // Fall back to local + static seeds only when server is unreachable
-        const fallback = filterOutSold([...localItems, ...MARKETPLACE_ITEMS]);
-        setLiveItems(fallback);
-        setIsLoading(false);
-      }
+      // Fall back to local + static seeds only when server is unreachable and SSR didn't supply items
+      const fallback = filterOutSold([...localItems, ...MARKETPLACE_ITEMS]);
+      setLiveItems(fallback);
     }
+    setIsLoading(false);
+  }, [hasInitial]);
 
-    loadLiveMarketplace();
+  useEffect(() => {
+    if (hasInitial && initialItems) {
+      setLiveItems(filterOutSold(initialItems));
+      setIsLoading(false);
+    } else {
+      loadLiveMarketplace();
+    }
 
     const handleItemSold = () => {
       loadLiveMarketplace();
@@ -126,12 +164,11 @@ export default function HomeMarketplaceShowcase() {
     window.addEventListener('uninest:live-refresh', handleItemSold);
 
     return () => {
-      cancelled = true;
       window.removeEventListener('uninest:item-sold', handleItemSold);
       window.removeEventListener('storage', handleItemSold);
       window.removeEventListener('uninest:live-refresh', handleItemSold);
     };
-  }, []);
+  }, [hasInitial, initialItems, loadLiveMarketplace]);
 
   const filteredItems = (activeCategory === 'All'
     ? liveItems

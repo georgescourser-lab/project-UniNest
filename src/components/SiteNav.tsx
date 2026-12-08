@@ -1,12 +1,12 @@
 import NavLinks from './NavLinks';
-import { getCurrentUser, isVerifiedAgentEmail } from '@/app/actions/authActions';
+import { getSessionContext } from '@/lib/access';
 import MobileMenuCloser from './MobileMenuCloser';
 import SiteNavClient from './SiteNavClient';
 import Logo from './Logo';
 
 export default async function SiteNav() {
-  const sessionUser = await getCurrentUser();
-  const isVerifiedAgent = await isVerifiedAgentEmail(sessionUser?.email);
+  const { user: sessionUser, agent } = await getSessionContext();
+  const isVerifiedAgent = Boolean(agent);
 
   return (
     <nav className="navbar" aria-label="Main">
@@ -32,7 +32,7 @@ export default async function SiteNav() {
                 ? {
                     id: sessionUser.id,
                     email: sessionUser.email,
-                    name: sessionUser.user_metadata?.full_name || sessionUser.email?.split('@')[0],
+                    name: sessionUser.name,
                   }
                 : null
             }
