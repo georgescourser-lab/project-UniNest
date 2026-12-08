@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 
+const SUPER_ADMIN_EMAILS = ['georgescourser@gmail.com'];
 const VERIFIED_AGENT_EMAILS = [
   'georgescourser@gmail.com',
   'oderocarilus@gmail.com',
@@ -31,11 +32,8 @@ export function normalizeUserUuid(id: string | undefined, email: string): string
 }
 
 /**
- * Records a signed-in user in public.users (Supabase Table Editor → users).
- *
- * Only call this for an identity Supabase Auth has already verified (OAuth code exchange,
- * OTP verification, or a checked access token). It never creates Auth users or sets
- * passwords: Supabase creates the Auth user itself during Google / email-code sign-in.
+ * Records a signed-in user in public.users while preserving any DB-managed role
+ * (`super_admin` or `agent` promoted via Super Admin console).
  */
 export async function ensureUserInSupabase(user: {
   id?: string;
@@ -63,12 +61,31 @@ export async function ensureUserInSupabase(user: {
     const admin = createSupabaseClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
+
+    // Preserve existing DB-managed role (e.g. promoted agent / super_admin)
+    const { data: existing } = await admin
+      .from('users')
+      .select('role')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    let role: string;
+    if (SUPER_ADMIN_EMAILS.includes(cleanEmail)) {
+      role = 'super_admin';
+    } else if (existing?.role) {
+      role = existing.role;
+    } else if (VERIFIED_AGENT_EMAILS.includes(cleanEmail)) {
+      role = 'agent';
+    } else {
+      role = 'student';
+    }
+
     const { error } = await admin.from('users').upsert(
       {
         id: resolvedId,
         email: cleanEmail,
         full_name: displayName,
-        role: VERIFIED_AGENT_EMAILS.includes(cleanEmail) ? 'agent' : 'student',
+        role,
         last_sign_in_at: new Date().toISOString(),
       },
       { onConflict: 'email' }

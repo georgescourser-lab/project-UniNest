@@ -5,8 +5,7 @@ import SiteNavClient from './SiteNavClient';
 import Logo from './Logo';
 
 export default async function SiteNav() {
-  const { user: sessionUser, agent } = await getSessionContext();
-  const isVerifiedAgent = Boolean(agent);
+  const { user: sessionUser, isAgent, isSuperAdmin } = await getSessionContext();
 
   return (
     <nav className="navbar" aria-label="Main">
@@ -25,7 +24,7 @@ export default async function SiteNav() {
           <span className="bar" />
         </button>
         <div id="site-navigation" className="nav-menu">
-          <NavLinks isLoggedIn={!!sessionUser} isAdmin={isVerifiedAgent} />
+          <NavLinks isLoggedIn={!!sessionUser} isAdmin={isAgent} />
           <SiteNavClient
             serverUser={
               sessionUser
@@ -36,7 +35,8 @@ export default async function SiteNav() {
                   }
                 : null
             }
-            serverIsVerifiedAgent={isVerifiedAgent}
+            serverIsVerifiedAgent={isAgent}
+            serverIsSuperAdmin={isSuperAdmin}
           />
         </div>
       </div>

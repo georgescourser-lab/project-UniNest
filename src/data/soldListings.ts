@@ -14,6 +14,7 @@ export interface SoldListing {
   soldAt: string;
   description: string;
   amenitiesOrCondition?: string[];
+  mediaPurged?: boolean;
 }
 
 export const INITIAL_SOLD_LISTINGS: SoldListing[] = [];

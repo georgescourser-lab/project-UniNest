@@ -19,7 +19,7 @@ function greeting() {
 }
 
 export default async function ProfilePage() {
-  const { user, agent } = await getSessionContext();
+  const { user, agent, isAgent, isSuperAdmin } = await getSessionContext();
 
   if (!user) {
     redirect('/login?next=/profile');
@@ -27,7 +27,6 @@ export default async function ProfilePage() {
 
   const email = user.email || '';
   const displayName = user.name || email.split('@')[0] || 'Student';
-  const isVerifiedAgent = Boolean(agent);
   const [favorites, myInquiries] = await Promise.all([
     getFavorites(),
     listInquiries({ clientEmail: email, userId: String(user.id) }).catch(() => []),
@@ -38,7 +37,10 @@ export default async function ProfilePage() {
       <header className="dash-hello">
         <div className="avatar-xl" aria-hidden>{(displayName.charAt(0) || 'U').toUpperCase()}</div>
         <div>
-          <span className="eyebrow keep">{greeting()}{isVerifiedAgent ? ' · Verified agent ✓' : ' · Student account'}</span>
+          <span className="eyebrow keep">
+            {greeting()}
+            {isSuperAdmin ? ' · Super Admin ★' : isAgent ? ' · Verified agent ✓' : ' · Student account'}
+          </span>
           <h1 className="h1" style={{ marginTop: '0.75rem' }}>{displayName}</h1>
           <p className="muted" style={{ marginTop: '0.4rem' }}>{email}</p>
         </div>
@@ -63,16 +65,30 @@ export default async function ProfilePage() {
           <div className="tile-title">Sell an item</div>
           <div className="tile-foot">List via agent <ArrowUpRight size={16} /></div>
         </a>
-        {isVerifiedAgent && (
-          <Link href="/post-property" className="tile accent-tile">
+        {isAgent && (
+          <Link href="/agent" className="tile accent-tile">
             <span className="eyebrow no-pin on-night">Verified agent</span>
+            <div className="tile-title">Agent workspace</div>
+            <div className="tile-foot">Manage listings &amp; deals <ArrowUpRight size={16} /></div>
+          </Link>
+        )}
+        {isAgent && (
+          <Link href="/post-property" className="tile">
+            <span className="eyebrow no-pin">Verified agent</span>
             <div className="tile-title">Post a vacant house</div>
-            <div className="tile-foot">Open agent form <ArrowUpRight size={16} /></div>
+            <div className="tile-foot">Open listing form <ArrowUpRight size={16} /></div>
+          </Link>
+        )}
+        {isSuperAdmin && (
+          <Link href="/admin" className="tile accent-tile">
+            <span className="eyebrow no-pin on-night">Super Admin ★</span>
+            <div className="tile-title">Platform console</div>
+            <div className="tile-foot">Manage all users &amp; data <ArrowUpRight size={16} /></div>
           </Link>
         )}
       </div>
 
-      {agent && <AgentProfileSettings agent={agent} />}
+      {agent && <AgentProfileSettings agent={agent} showPurge={isSuperAdmin} />}
 
       <section>
         <div className="rail-head" style={{ marginBottom: '1.5rem' }}>

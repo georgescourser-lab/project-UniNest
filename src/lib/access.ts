@@ -3,11 +3,15 @@ import { getCurrentUser } from '@/app/actions/authActions';
 import { db, listActiveProperties } from '@/lib/cloudStore';
 
 /**
- * Server-side identity + role checks. Identity always comes from the verified session
- * (getCurrentUser); never from request headers, bodies, query strings or client cookies.
+ * Server-side identity + 3-tier RBAC checks (`student` | `agent` | `super_admin`).
+ * Identity always comes from the verified session (getCurrentUser); never from
+ * request headers, bodies, query strings, or non-httpOnly client cookies.
  */
 
+export const SUPER_ADMIN_EMAILS = ['georgescourser@gmail.com'];
 export const VERIFIED_AGENT_EMAILS = ['georgescourser@gmail.com', 'oderocarilus@gmail.com'];
+
+export type UserRole = 'student' | 'agent' | 'super_admin';
 
 export type Agent = {
   id: number;
@@ -19,11 +23,13 @@ export type Agent = {
   reviews: number | null;
   listings_count: number | null;
   campus?: string | null;
+  is_active?: boolean;
+  role?: string | null;
 };
 
 const FALLBACK_AGENTS: Agent[] = [
-  { id: 1, name: 'George Scourser', email: 'georgescourser@gmail.com', whatsapp: '+254700000001', image: '/images/agent-george.jpg', rating: 5.0, reviews: 24, listings_count: 0 },
-  { id: 2, name: 'Odero Carilus', email: 'oderocarilus@gmail.com', whatsapp: '+254700000002', image: '/images/odero.jpg', rating: 5.0, reviews: 19, listings_count: 0 },
+  { id: 1, name: 'George Scourser', email: 'georgescourser@gmail.com', whatsapp: '+254700000001', image: '/images/agent-george.jpg', rating: 5.0, reviews: 24, listings_count: 0, is_active: true, role: 'super_admin' },
+  { id: 2, name: 'Odero Carilus', email: 'oderocarilus@gmail.com', whatsapp: '+254700000002', image: '/images/odero.jpg', rating: 5.0, reviews: 19, listings_count: 0, is_active: true, role: 'agent' },
 ];
 
 /** Which agent handles each campus (marketplace verification + viewings). */
@@ -41,23 +47,32 @@ export function invalidateAgentsCache() {
   globalThis.__uninestAgents = undefined;
 }
 
-export async function listAgents(): Promise<Agent[]> {
+export async function listAgents(includeInactive = false): Promise<Agent[]> {
   const cached = globalThis.__uninestAgents;
-  if (cached && Date.now() - cached.at < 60_000) return cached.list;
-  try {
-    const { data, error } = await db().from('agents').select('*').order('id', { ascending: true });
-    if (!error && data?.length) {
-      const list = data.map((a: any) => ({ ...a, rating: a.rating != null ? Number(a.rating) : null })) as Agent[];
-      globalThis.__uninestAgents = { at: Date.now(), list };
-      return list;
-    }
-  } catch {}
-  return FALLBACK_AGENTS;
+  let all: Agent[] | null = cached && Date.now() - cached.at < 60_000 ? cached.list : null;
+
+  if (!all) {
+    try {
+      const { data, error } = await db().from('agents').select('*').order('id', { ascending: true });
+      if (!error && data?.length) {
+        all = data.map((a: any) => ({
+          ...a,
+          rating: a.rating != null ? Number(a.rating) : null,
+          is_active: a.is_active !== false,
+          role: a.role || (SUPER_ADMIN_EMAILS.includes(String(a.email || '').toLowerCase()) ? 'super_admin' : 'agent'),
+        })) as Agent[];
+        globalThis.__uninestAgents = { at: Date.now(), list: all };
+      }
+    } catch {}
+  }
+
+  const resolved = all || FALLBACK_AGENTS;
+  return includeInactive ? resolved : resolved.filter((a) => a.is_active !== false);
 }
 
-export async function listAgentsWithCounts(): Promise<Agent[]> {
+export async function listAgentsWithCounts(includeInactive = false): Promise<Agent[]> {
   const [agents, properties] = await Promise.all([
-    listAgents(),
+    listAgents(includeInactive),
     listActiveProperties().catch(() => []),
   ]);
   const counts = new Map<number, number>();
@@ -78,16 +93,16 @@ export async function findAgentByEmail(email?: string | null): Promise<Agent | n
   if (!clean) return null;
 
   try {
-    const agents = await listAgents();
+    const agents = await listAgents(false);
     const match = agents.find((a) => (a.email || '').trim().toLowerCase() === clean);
     if (match) return match;
 
-    // Also allow users explicitly promoted to 'agent' in public.users
+    // Also allow users explicitly promoted to 'agent' or 'super_admin' in public.users
     const { data: userRow, error } = await db()
       .from('users')
       .select('id, email, full_name, role')
       .eq('email', clean)
-      .eq('role', 'agent')
+      .in('role', ['agent', 'super_admin'])
       .maybeSingle();
 
     if (!error && userRow) {
@@ -95,11 +110,13 @@ export async function findAgentByEmail(email?: string | null): Promise<Agent | n
         id: agents[0]?.id ?? 1,
         name: userRow.full_name || clean.split('@')[0],
         email: clean,
-        whatsapp: agents[0]?.whatsapp ?? null,
-        image: agents[0]?.image ?? null,
+        whatsapp: null,
+        image: null,
         rating: 5.0,
         reviews: 0,
         listings_count: 0,
+        is_active: true,
+        role: userRow.role,
       };
     }
 
@@ -114,12 +131,12 @@ export async function findAgentByEmail(email?: string | null): Promise<Agent | n
 
 export async function findAgentById(id?: number | null): Promise<Agent | null> {
   if (id == null) return null;
-  const agents = await listAgents();
+  const agents = await listAgents(true);
   return agents.find((a) => Number(a.id) === Number(id)) || null;
 }
 
 export async function agentForCampus(campus?: string | null): Promise<Agent> {
-  const agents = await listAgents();
+  const agents = await listAgents(false);
   const id = CAMPUS_AGENT_ID[String(campus || '').trim()] ?? 1;
   return agents.find((a) => Number(a.id) === id) || agents[0] || FALLBACK_AGENTS[0];
 }
@@ -127,21 +144,46 @@ export async function agentForCampus(campus?: string | null): Promise<Agent> {
 export type SessionContext = {
   user: { id: string; email: string; name: string } | null;
   agent: Agent | null;
-  role: 'agent' | 'student';
+  role: UserRole;
+  isAgent: boolean;
+  isSuperAdmin: boolean;
 };
 
 /**
- * The verified caller and, if they are one, their agent record.
+ * The verified caller, their agent record (if any), and 3-tier RBAC flags.
  * Wrapped in React cache() so RootLayout, SiteNav, and pages share one lookup per request.
  */
 export const getSessionContext = cache(async (): Promise<SessionContext> => {
   const raw = await getCurrentUser().catch(() => null);
-  if (!raw?.email) return { user: null, agent: null, role: 'student' };
+  if (!raw?.email) {
+    return { user: null, agent: null, role: 'student', isAgent: false, isSuperAdmin: false };
+  }
   const user = {
     id: String(raw.id),
     email: String(raw.email).toLowerCase(),
     name: String(raw.name || raw.email.split('@')[0]),
   };
-  const agent = await findAgentByEmail(user.email);
-  return { user, agent, role: agent ? 'agent' : 'student' };
+
+  const [agent, userRow] = await Promise.all([
+    findAgentByEmail(user.email),
+    db()
+      .from('users')
+      .select('role')
+      .eq('email', user.email)
+      .maybeSingle()
+      .then(
+        (r) => r.data,
+        () => null
+      ),
+  ]);
+
+  const isSuperAdmin = Boolean(
+    SUPER_ADMIN_EMAILS.includes(user.email) ||
+      userRow?.role === 'super_admin' ||
+      agent?.role === 'super_admin'
+  );
+  const isAgent = isSuperAdmin || Boolean(agent && agent.is_active !== false);
+  const role: UserRole = isSuperAdmin ? 'super_admin' : isAgent ? 'agent' : 'student';
+
+  return { user, agent, role, isAgent, isSuperAdmin };
 });

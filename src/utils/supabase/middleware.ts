@@ -2,7 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 const SESSION_COOKIE_NAME = 'uninest_user_session'
-const PROTECTED_ROUTES = ['/post-property', '/profile', '/favorites']
+const PROTECTED_ROUTES = ['/post-property', '/profile', '/favorites', '/agent', '/admin']
 
 function base64UrlToUint8Array(input: string): Uint8Array {
   const normalized = input.replace(/-/g, '+').replace(/_/g, '/')

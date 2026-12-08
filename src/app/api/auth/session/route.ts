@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { ensureUserInSupabase } from '@/lib/supabaseUsers';
-import { findAgentByEmail, getSessionContext } from '@/lib/access';
+import { findAgentByEmail, getSessionContext, SUPER_ADMIN_EMAILS } from '@/lib/access';
 import { clearSessionCookies, verifySupabaseAccessToken, writeSessionCookies } from '@/lib/session';
 
 /**
@@ -28,12 +28,17 @@ export async function POST(req: NextRequest) {
     await ensureUserInSupabase(user).catch(() => {});
     writeSessionCookies(await cookies(), user);
     const agent = await findAgentByEmail(user.email);
+    const isSuperAdmin = Boolean(
+      SUPER_ADMIN_EMAILS.includes(user.email.toLowerCase()) || agent?.role === 'super_admin'
+    );
+    const role = isSuperAdmin ? ('super_admin' as const) : agent ? ('agent' as const) : ('student' as const);
     return NextResponse.json({
       success: true,
       user: {
         ...user,
-        role: agent ? ('agent' as const) : ('student' as const),
-        isVerifiedAgent: Boolean(agent),
+        role,
+        isVerifiedAgent: isSuperAdmin || Boolean(agent),
+        isSuperAdmin,
       },
     });
   } catch (err: any) {
@@ -43,15 +48,17 @@ export async function POST(req: NextRequest) {
 
 /** GET → the verified signed-in user (or null), for static pages to reconcile their UI. */
 export async function GET() {
-  const { user, agent, role } = await getSessionContext().catch(() => ({
+  const { user, role, isAgent, isSuperAdmin } = await getSessionContext().catch(() => ({
     user: null,
     agent: null,
     role: 'student' as const,
+    isAgent: false,
+    isSuperAdmin: false,
   }));
   return NextResponse.json(
     {
       user: user
-        ? { id: user.id, email: user.email, name: user.name, role, isVerifiedAgent: Boolean(agent) }
+        ? { id: user.id, email: user.email, name: user.name, role, isVerifiedAgent: isAgent, isSuperAdmin }
         : null,
     },
     { headers: { 'Cache-Control': 'no-store' } }

@@ -35,6 +35,9 @@ export interface CloudProperty {
   created_at?: string;
   sold_at?: string | null;
   is_sold?: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
+  media_purged_at?: string | null;
   campus?: string | null;
 }
 
@@ -59,10 +62,11 @@ export interface CloudMarketplaceItem {
   assignedAgentId?: number;
   assignedAgentName?: string;
   submittedAt: string;
-  status: 'Pending Agent Verification' | 'Live' | 'Sold' | 'Rejected';
+  status: 'Pending Agent Verification' | 'Live' | 'Sold' | 'Archived' | 'Rejected';
   verifiedListing?: boolean;
   postedAt?: string;
   updatedAt?: string;
+  mediaPurgedAt?: string | null;
 }
 
 export interface CloudInquiry {
@@ -117,6 +121,8 @@ declare global {
   var __uninestSnapshot: { at: number; db: CloudDatabase } | undefined;
   // eslint-disable-next-line no-var
   var __uninestListCache: ListCache | undefined;
+  // eslint-disable-next-line no-var
+  var __uninestLastAutoPurge: number | undefined;
 }
 
 function listCache(): ListCache {
@@ -174,6 +180,9 @@ function toProperty(row: any): CloudProperty {
     created_at: row.created_at,
     sold_at: row.sold_at ?? null,
     is_sold: Boolean(row.is_sold),
+    is_archived: Boolean(row.is_archived),
+    archived_at: row.archived_at ?? null,
+    media_purged_at: row.media_purged_at ?? null,
     campus: row.campus ?? null,
   };
 }
@@ -193,6 +202,7 @@ function fromProperty(p: CloudProperty) {
     agent_id: p.agent_id ?? null,
     description: p.description || '',
     is_sold: Boolean(p.is_sold),
+    is_archived: Boolean(p.is_archived),
     campus: p.campus ?? null,
     updated_at: new Date().toISOString(),
   };
@@ -208,6 +218,7 @@ function toMarketplaceItem(row: any): CloudMarketplaceItem {
     listingRef: row.listing_ref,
     status: row.status,
     updatedAt: row.updated_at,
+    mediaPurgedAt: row.media_purged_at ?? null,
   };
 }
 
@@ -288,12 +299,72 @@ export async function listActiveProperties(): Promise<CloudProperty[]> {
     .from('properties')
     .select(PROPERTY_SELECT)
     .eq('is_sold', false)
+    .eq('is_archived', false)
     .gte('id', RESET_EPOCH_ID)
     .order('id', { ascending: false });
   if (error) fail('Loading properties', error);
   const rows = (data || []).map(toProperty);
   cache.activeProperties = { at: Date.now(), data: rows };
   return rows;
+}
+
+/** All properties (active, archived, sold) for Agent Workspace or Super Admin Console. */
+export async function listManagedProperties(agentId?: number): Promise<CloudProperty[]> {
+  let q = db()
+    .from('properties')
+    .select(PROPERTY_SELECT)
+    .gte('id', RESET_EPOCH_ID)
+    .order('id', { ascending: false });
+  if (agentId != null && Number.isFinite(agentId)) {
+    q = q.eq('agent_id', agentId);
+  }
+  const { data, error } = await q;
+  if (error) fail('Loading managed properties', error);
+  return (data || []).map(toProperty);
+}
+
+export async function updateCloudProperty(
+  id: number,
+  patch: Partial<CloudProperty>
+): Promise<CloudProperty | null> {
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.type !== undefined) row.type = patch.type;
+  if (patch.rent !== undefined) row.rent = patch.rent;
+  if (patch.location !== undefined) row.location = patch.location;
+  if (patch.distance !== undefined) row.distance = patch.distance;
+  if (patch.campus !== undefined) row.campus = patch.campus;
+  if (patch.description !== undefined) row.description = patch.description;
+  if (patch.amenities !== undefined) row.amenities = patch.amenities;
+  if (patch.agent_id !== undefined) row.agent_id = patch.agent_id;
+
+  const { data, error } = await db()
+    .from('properties')
+    .update(row)
+    .eq('id', id)
+    .select(PROPERTY_SELECT)
+    .maybeSingle();
+  if (error) fail('Updating property', error);
+  invalidate();
+  return data ? toProperty(data) : null;
+}
+
+export async function setCloudPropertyArchived(id: number, archived: boolean): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { error, count } = await db()
+    .from('properties')
+    .update(
+      {
+        is_archived: archived,
+        archived_at: archived ? now : null,
+        updated_at: now,
+      },
+      { count: 'exact' }
+    )
+    .eq('id', id);
+  if (error) fail(archived ? 'Archiving property' : 'Restoring property', error);
+  invalidate();
+  return (count ?? 0) > 0;
 }
 
 export async function listSoldProperties(): Promise<CloudProperty[]> {
@@ -378,12 +449,12 @@ export async function markCloudPropertySold(id: number): Promise<boolean> {
   return (count ?? 0) > 0;
 }
 
-export async function purgeOldSoldMedia(olderThanDays = 30): Promise<{
+export async function purgeOldSoldMedia(olderThanDays = 40): Promise<{
   propertiesPurged: number;
   itemsPurged: number;
   filesDeleted: number;
 }> {
-  const days = Math.max(7, Math.floor(olderThanDays || 30));
+  const days = Math.max(7, Math.floor(olderThanDays || 40));
   const now = new Date().toISOString();
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -448,6 +519,23 @@ export async function purgeOldSoldMedia(olderThanDays = 30): Promise<{
   return { propertiesPurged, itemsPurged, filesDeleted };
 }
 
+const AUTO_PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+/**
+ * Throttled background sweep that automatically removes Supabase Storage images
+ * for sold properties/items older than 40 days while preserving all ledger records.
+ */
+export function maybeAutoPurgeSoldMedia(olderThanDays = 40): void {
+  const now = Date.now();
+  if (globalThis.__uninestLastAutoPurge && now - globalThis.__uninestLastAutoPurge < AUTO_PURGE_INTERVAL_MS) {
+    return;
+  }
+  globalThis.__uninestLastAutoPurge = now;
+  void purgeOldSoldMedia(olderThanDays).catch((err) => {
+    console.warn('[sold-auto-purge] skipped:', (err as Error)?.message);
+  });
+}
+
 // ---------------------------------------------------------------------------------------
 // Marketplace
 // ---------------------------------------------------------------------------------------
@@ -464,8 +552,8 @@ export async function listMarketplaceItems(
   }
 
   const columns = includePrivate
-    ? 'id, listing_ref, status, data, private_data, updated_at'
-    : 'id, listing_ref, status, data, updated_at';
+    ? 'id, listing_ref, status, data, private_data, media_purged_at, updated_at'
+    : 'id, listing_ref, status, data, media_purged_at, updated_at';
 
   let q = db()
     .from('marketplace_items')

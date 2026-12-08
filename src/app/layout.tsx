@@ -47,14 +47,15 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const { user: sessionUser, agent, role } = await getSessionContext();
+  const { user: sessionUser, isAgent, isSuperAdmin, role } = await getSessionContext();
   const initialUser = sessionUser
     ? {
         id: sessionUser.id,
         email: sessionUser.email,
         name: sessionUser.name,
         role,
-        isVerifiedAgent: Boolean(agent),
+        isVerifiedAgent: isAgent,
+        isSuperAdmin,
         user_metadata: { full_name: sessionUser.name, display_name: sessionUser.name },
       }
     : null;
@@ -98,7 +99,7 @@ export default async function RootLayout({
                 <h4>Services</h4>
                 <ul className="footer-links">
                   <li><a href="/marketplace.html#track">Track Deal Status</a></li>
-                  <li><a href="/marketplace.html?portal=agent">Agent Inquiries Portal</a></li>
+                  <li><Link href="/agent">Agent Workspace</Link></li>
                   <li><Link href="/#faq">Safety Guidelines</Link></li>
                   <li><Link href="/favorites">Saved Homes</Link></li>
                 </ul>

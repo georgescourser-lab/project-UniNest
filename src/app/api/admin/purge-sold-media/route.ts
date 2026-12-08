@@ -5,24 +5,25 @@ import { purgeOldSoldMedia } from '@/lib/cloudStore';
 
 export const dynamic = 'force-dynamic';
 
-/** POST { olderThanDays?: number } — Verified agents only. Deletes heavy media from old sold rows while keeping ledger records permanently. */
+/** POST { olderThanDays?: number } — Super Admin only. Deletes heavy media from old sold rows (default 40d) while preserving ledger records forever. */
 export async function POST(req: NextRequest) {
   try {
-    const { user, agent } = await getSessionContext();
-    if (!user || !agent) {
+    const { user, isSuperAdmin } = await getSessionContext();
+    if (!user || !isSuperAdmin) {
       return NextResponse.json(
-        { error: 'Unauthorized: only verified agents can purge archived sold media.' },
+        { error: 'Unauthorized: only Super Admin can run manual sold-media storage purge.' },
         { status: 403 }
       );
     }
 
     const body = await req.json().catch(() => ({}));
     const rawDays = Number(body?.olderThanDays);
-    const olderThanDays = Number.isFinite(rawDays) ? Math.max(7, Math.floor(rawDays)) : 30;
+    const olderThanDays = Number.isFinite(rawDays) ? Math.max(7, Math.floor(rawDays)) : 40;
 
     const result = await purgeOldSoldMedia(olderThanDays);
     try {
       revalidatePath('/sold');
+      revalidatePath('/admin');
     } catch {}
 
     return NextResponse.json({ success: true, olderThanDays, ...result });

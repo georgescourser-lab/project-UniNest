@@ -2,7 +2,7 @@ import Link from 'next/link';
 import PropertyInquiryForm from './PropertyInquiryForm';
 import FavoriteButton from '@/components/FavoriteButton';
 import { redirect } from 'next/navigation';
-import { deleteProperty, getPropertyById, markPropertyAsSold } from '@/app/actions/propertyActions';
+import { archiveProperty, deleteProperty, getPropertyById, markPropertyAsSold } from '@/app/actions/propertyActions';
 import { getSessionContext } from '@/lib/access';
 import { isPropertyFavorited } from '@/app/actions/favoriteActions';
 import { buildWhatsAppUrl } from '@/lib/whatsapp';
@@ -18,13 +18,15 @@ type PageProps = {
 export default async function PropertyDetailPage({ params }: PageProps) {
   const { id } = await params;
   const propertyIdNum = parseInt(id);
-  const [{ user, agent }, propertyData] = await Promise.all([
+  const [{ user, agent, isSuperAdmin }, propertyData] = await Promise.all([
     getSessionContext(),
     getPropertyById(propertyIdNum),
   ]);
 
   const isFavorite = user ? await isPropertyFavorited(propertyIdNum, user.id) : false;
-  const isAdmin = Boolean(agent);
+  const canManage = Boolean(
+    isSuperAdmin || (agent && propertyData && Number(propertyData.agent_id) === Number(agent.id))
+  );
 
   const property = propertyData;
 
@@ -206,9 +208,21 @@ export default async function PropertyDetailPage({ params }: PageProps) {
               <PropertyInquiryForm propertyId={property.id} propertyTitle={property.title || 'Property'} user={user} />
             </div>
 
-            {isAdmin && (
+            {canManage && (
               <div className="admin-tools">
-                <span className="eyebrow">Agent tools</span>
+                <span className="eyebrow">{isSuperAdmin ? 'Super Admin tools' : 'Agent tools'}</span>
+                <Link href="/agent" className="btn btn-secondary btn-block">
+                  Edit in Agent Workspace
+                </Link>
+                <form action={async () => {
+                  'use server';
+                  const res = await archiveProperty(property.id, true);
+                  if (res?.success) redirect('/agent');
+                }}>
+                  <button type="submit" className="btn btn-secondary btn-block">
+                    Archive listing
+                  </button>
+                </form>
                 <form action={async () => {
                   'use server';
                   const res = await markPropertyAsSold(property.id);
@@ -219,13 +233,15 @@ export default async function PropertyDetailPage({ params }: PageProps) {
                   </button>
                 </form>
 
-                <form action={async () => {
-                  'use server';
-                  const res = await deleteProperty(property.id);
-                  if (res?.success) redirect('/search');
-                }}>
-                  <button type="submit" className="btn btn-danger btn-block">Delete property</button>
-                </form>
+                {isSuperAdmin && (
+                  <form action={async () => {
+                    'use server';
+                    const res = await deleteProperty(property.id);
+                    if (res?.success) redirect('/search');
+                  }}>
+                    <button type="submit" className="btn btn-danger btn-block">Delete property</button>
+                  </form>
+                )}
               </div>
             )}
           </div>

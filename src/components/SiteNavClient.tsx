@@ -11,13 +11,15 @@ interface SiteNavClientProps {
     name?: string;
   } | null;
   serverIsVerifiedAgent: boolean;
+  serverIsSuperAdmin?: boolean;
 }
 
 export default function SiteNavClient({
   serverUser,
   serverIsVerifiedAgent,
+  serverIsSuperAdmin = false,
 }: SiteNavClientProps) {
-  const { user, isVerifiedAgent: contextIsAgent, logout } = useAuth();
+  const { user, isVerifiedAgent: contextIsAgent, isSuperAdmin: contextIsSuperAdmin, logout } = useAuth();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -26,7 +28,8 @@ export default function SiteNavClient({
 
   const activeUser = mounted ? user : serverUser;
   const activeEmail = activeUser?.email || '';
-  const isVerifiedAgent = activeUser ? (mounted ? contextIsAgent : serverIsVerifiedAgent) : false;
+  const isSuperAdmin = activeUser ? (mounted ? contextIsSuperAdmin : serverIsSuperAdmin) : false;
+  const isVerifiedAgent = activeUser ? (isSuperAdmin || (mounted ? contextIsAgent : serverIsVerifiedAgent)) : false;
   const displayName =
     (activeUser as any)?.name ||
     (activeUser as any)?.user_metadata?.full_name ||
@@ -45,9 +48,14 @@ export default function SiteNavClient({
               <Link href="/post-property" className="nav-chip">
                 + Post house
               </Link>
-              <a href="/marketplace.html?portal=agent" className="nav-chip">
-                Agent portal
-              </a>
+              <Link href="/agent" className="nav-chip">
+                Agent workspace
+              </Link>
+              {isSuperAdmin && (
+                <Link href="/admin" className="nav-chip">
+                  Admin ★
+                </Link>
+              )}
             </>
           ) : (
             <a href="/marketplace.html#track" className="nav-chip">
@@ -59,7 +67,11 @@ export default function SiteNavClient({
               {(displayName.charAt(0) || 'U').toUpperCase()}
             </span>
             <span style={{ maxWidth: '9rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>{displayName}</span>
-            {isVerifiedAgent ? <span className="verified-tick" aria-label="Verified agent">✓</span> : null}
+            {isSuperAdmin ? (
+              <span className="verified-tick" aria-label="Super Admin">★</span>
+            ) : isVerifiedAgent ? (
+              <span className="verified-tick" aria-label="Verified agent">✓</span>
+            ) : null}
           </Link>
           <button
             type="button"

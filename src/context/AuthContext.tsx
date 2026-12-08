@@ -18,19 +18,26 @@ export type AuthUser = {
   id: string
   email: string
   name?: string
-  role?: 'agent' | 'student'
+  role?: 'agent' | 'student' | 'super_admin'
   isVerifiedAgent?: boolean
+  isSuperAdmin?: boolean
   user_metadata?: {
     full_name?: string
     display_name?: string
   }
 }
 
+export const SUPER_ADMIN_EMAILS = ['georgescourser@gmail.com']
 export const VERIFIED_AGENT_EMAILS = ['georgescourser@gmail.com', 'oderocarilus@gmail.com']
 
 export function checkIsVerifiedAgent(email?: string | null): boolean {
   if (!email) return false
   return VERIFIED_AGENT_EMAILS.includes(email.trim().toLowerCase())
+}
+
+export function checkIsSuperAdmin(email?: string | null): boolean {
+  if (!email) return false
+  return SUPER_ADMIN_EMAILS.includes(email.trim().toLowerCase())
 }
 
 const NEXT_KEY = 'uninest_auth_next'
@@ -89,8 +96,9 @@ function toAuthUser(u: {
   id: string
   email: string
   name?: string
-  role?: 'agent' | 'student'
+  role?: 'agent' | 'student' | 'super_admin'
   isVerifiedAgent?: boolean
+  isSuperAdmin?: boolean
 }): AuthUser {
   const email = String(u.email).toLowerCase()
   const name = u.name || email.split('@')[0]
@@ -100,6 +108,7 @@ function toAuthUser(u: {
     name,
     role: u.role,
     isVerifiedAgent: u.isVerifiedAgent,
+    isSuperAdmin: u.isSuperAdmin,
     user_metadata: { full_name: name, display_name: name },
   }
 }
@@ -109,6 +118,8 @@ type AuthContextValue = {
   isLoading: boolean
   isAuthenticated: boolean
   isVerifiedAgent: boolean
+  isSuperAdmin: boolean
+  role: 'student' | 'agent' | 'super_admin'
   requireAuth: (action: () => void | Promise<void>, returnUrl?: string) => Promise<boolean>
   logout: () => Promise<void>
   /** Exchange a Supabase access token for a server session and update the UI. */
@@ -249,12 +260,26 @@ export function AuthProvider({
     router.push('/login')
   }, [router])
 
+  const isSuperAdmin = useMemo(() => {
+    if (!user) return false
+    if (typeof user.isSuperAdmin === 'boolean') return user.isSuperAdmin
+    if (user.role) return user.role === 'super_admin'
+    return checkIsSuperAdmin(user.email)
+  }, [user])
+
   const isVerifiedAgent = useMemo(() => {
     if (!user) return false
+    if (isSuperAdmin) return true
     if (typeof user.isVerifiedAgent === 'boolean') return user.isVerifiedAgent
-    if (user.role) return user.role === 'agent'
+    if (user.role) return user.role === 'agent' || user.role === 'super_admin'
     return checkIsVerifiedAgent(user.email)
-  }, [user])
+  }, [user, isSuperAdmin])
+
+  const role: 'student' | 'agent' | 'super_admin' = isSuperAdmin
+    ? 'super_admin'
+    : isVerifiedAgent
+      ? 'agent'
+      : 'student'
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -262,12 +287,14 @@ export function AuthProvider({
       isLoading,
       isAuthenticated: !!user,
       isVerifiedAgent,
+      isSuperAdmin,
+      role,
       requireAuth,
       logout,
       completeSignIn,
       setSessionUser,
     }),
-    [user, isLoading, isVerifiedAgent, requireAuth, logout, completeSignIn, setSessionUser]
+    [user, isLoading, isVerifiedAgent, isSuperAdmin, role, requireAuth, logout, completeSignIn, setSessionUser]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

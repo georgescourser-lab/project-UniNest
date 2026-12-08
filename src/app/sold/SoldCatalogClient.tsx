@@ -304,7 +304,9 @@ export default function SoldCatalogClient({
                   <div className="body">
                     <div className="ref">
                       <span>{item.listingRef}</span>
-                      <span style={{ color: 'var(--green)' }}>{item.soldAt}</span>
+                      <span style={{ color: 'var(--green)' }}>
+                        {item.soldAt}{item.mediaPurged ? ' · Archived (40d)' : ''}
+                      </span>
                     </div>
                     <h3>{item.title}</h3>
                     <div className="row" style={{ gap: '0.5rem', alignItems: 'baseline' }}>

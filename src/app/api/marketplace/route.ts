@@ -33,6 +33,8 @@ function refresh() {
     revalidatePath('/');
     revalidatePath('/sold');
     revalidatePath('/profile');
+    revalidatePath('/agent');
+    revalidatePath('/admin');
   } catch {}
 }
 
@@ -52,19 +54,22 @@ export async function GET(req: NextRequest) {
     const status = params.get('status');
     const campus = params.get('campus');
     const category = params.get('category');
-    const { agent } = await getSessionContext();
-    const agentView = params.get('scope') === 'agent' && Boolean(agent);
+    const { isAgent } = await getSessionContext();
+    const agentView = params.get('scope') === 'agent' && isAgent;
+    const includeAll = params.get('includeAll') === '1';
 
     const all = await listMarketplaceItems(undefined, agentView);
     const removedRefs = all
-      .filter((i) => i.status === 'Sold' || i.status === 'Rejected')
+      .filter((i) => i.status === 'Sold' || i.status === 'Rejected' || i.status === 'Archived')
       .flatMap((i) => [String(i.id), i.listingRef].filter(Boolean));
 
     let items = all;
     if (agentView) {
       items = status
         ? items.filter((i) => i.status?.toLowerCase() === status.toLowerCase())
-        : items.filter((i) => i.status !== 'Sold' && i.status !== 'Rejected');
+        : includeAll
+          ? items
+          : items.filter((i) => i.status !== 'Sold' && i.status !== 'Rejected' && i.status !== 'Archived');
     } else {
       items = items.filter((i) => (status === 'sold' ? i.status === 'Sold' : i.status === 'Live'));
     }
@@ -144,7 +149,7 @@ export async function POST(req: NextRequest) {
 /** { listingRef | id, action: approve|reject|sold|schedule, updateData? } */
 export async function PATCH(req: NextRequest) {
   try {
-    const { user, agent } = await getSessionContext();
+    const { user, agent, isAgent } = await getSessionContext();
     if (!user) return NextResponse.json({ error: 'Sign in first.' }, { status: 401 });
 
     const body = await req.json().catch(() => null);
@@ -158,18 +163,21 @@ export async function PATCH(req: NextRequest) {
     const action = String(body.action || '');
     let patch: Partial<CloudMarketplaceItem> = {};
 
-    if (action === 'approve' || action === 'reject' || action === 'sold') {
-      if (!agent) return NextResponse.json({ error: 'Only verified agents can do that.' }, { status: 403 });
-      patch =
-        action === 'approve'
-          ? { status: 'Live', verifiedListing: true, postedAt: 'Just now' }
-          : { status: action === 'reject' ? 'Rejected' : 'Sold' };
+    if (action === 'approve' || action === 'reject' || action === 'sold' || action === 'archive' || action === 'unarchive') {
+      if (!isAgent) return NextResponse.json({ error: 'Only verified agents can do that.' }, { status: 403 });
+      if (action === 'approve' || action === 'unarchive') {
+        patch = { status: 'Live', verifiedListing: true, postedAt: action === 'approve' ? 'Just now' : existing.postedAt };
+      } else if (action === 'archive') {
+        patch = { status: 'Archived' };
+      } else {
+        patch = { status: action === 'reject' ? 'Rejected' : 'Sold' };
+      }
     } else if (action === 'schedule') {
-      if (!agent && !isSeller) return NextResponse.json({ error: 'Only the seller or an agent can schedule this.' }, { status: 403 });
+      if (!isAgent && !isSeller) return NextResponse.json({ error: 'Only the seller or an agent can schedule this.' }, { status: 403 });
       const slot = String(body.updateData?.slot || '').slice(0, 120);
       patch = { verificationMethod: slot ? `Hostel Visit: ${slot}` : 'Hostel Visit Scheduled' };
     } else if (body.updateData && typeof body.updateData === 'object') {
-      if (!agent) return NextResponse.json({ error: 'Only verified agents can edit listings.' }, { status: 403 });
+      if (!isAgent) return NextResponse.json({ error: 'Only verified agents can edit listings.' }, { status: 403 });
       for (const key of EDITABLE_FIELDS) {
         if (key in body.updateData) (patch as any)[key] = body.updateData[key];
       }
@@ -179,18 +187,23 @@ export async function PATCH(req: NextRequest) {
 
     const updated = await updateCloudMarketplaceItem(existing.id, patch);
     refresh();
-    return NextResponse.json({ success: true, item: agent ? updated : updated && toPublic(updated) });
+    return NextResponse.json({ success: true, item: isAgent || agent ? updated : updated && toPublic(updated) });
   } catch (err: any) {
     console.error('PATCH /api/marketplace error:', err);
     return NextResponse.json({ error: err?.message || 'Failed to update marketplace item' }, { status: 500 });
   }
 }
 
-/** DELETE ?ref=… | ?id=… (verified agents only) */
+/** DELETE ?ref=… | ?id=… (Super Admin only — verified agents archive instead) */
 export async function DELETE(req: NextRequest) {
   try {
-    const { agent } = await getSessionContext();
-    if (!agent) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    const { isSuperAdmin } = await getSessionContext();
+    if (!isSuperAdmin) {
+      return NextResponse.json(
+        { error: 'Only Super Admin can permanently delete marketplace listings. Verified agents may archive or mark items sold.' },
+        { status: 403 }
+      );
+    }
     const params = new URL(req.url).searchParams;
     const refOrId = params.get('ref') || params.get('id');
     if (!refOrId) return NextResponse.json({ error: 'Missing ref or id' }, { status: 400 });

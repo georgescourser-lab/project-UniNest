@@ -5,7 +5,13 @@ import { updateMyAgentProfile, type AgentProfileState } from '@/app/actions/agen
 import type { Agent } from '@/lib/access';
 import { formatWhatsAppDisplay } from '@/lib/whatsapp';
 
-export default function AgentProfileSettings({ agent }: { agent: Agent }) {
+export default function AgentProfileSettings({
+  agent,
+  showPurge = false,
+}: {
+  agent: Agent;
+  showPurge?: boolean;
+}) {
   const [state, formAction, pending] = useActionState<AgentProfileState, FormData>(
     updateMyAgentProfile,
     null
@@ -24,7 +30,7 @@ export default function AgentProfileSettings({ agent }: { agent: Agent }) {
       const res = await fetch('/api/admin/purge-sold-media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ olderThanDays: 30 }),
+        body: JSON.stringify({ olderThanDays: 40 }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -97,14 +103,16 @@ export default function AgentProfileSettings({ agent }: { agent: Agent }) {
             <button type="submit" className="btn btn-primary" disabled={pending}>
               {pending ? 'Saving…' : 'Save agent contact'}
             </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handlePurgeMedia}
-              disabled={purging}
-            >
-              {purging ? 'Reclaiming storage…' : 'Purge sold media (>30d)'}
-            </button>
+            {showPurge && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handlePurgeMedia}
+                disabled={purging}
+              >
+                {purging ? 'Reclaiming storage…' : 'Purge sold media (>40d)'}
+              </button>
+            )}
           </div>
         </form>
 

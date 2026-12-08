@@ -9,6 +9,8 @@ import {
   markCloudPropertySold,
   removeCloudProperty,
   RESET_EPOCH_ID,
+  setCloudPropertyArchived,
+  updateCloudProperty,
   type CloudProperty,
 } from '@/lib/cloudStore'
 import { findAgentByEmail, findAgentById, getSessionContext, listAgents } from '@/lib/access'
@@ -29,6 +31,9 @@ function refreshListingPages(id?: number) {
   revalidatePath('/search')
   revalidatePath('/sold')
   revalidatePath('/profile')
+  revalidatePath('/agent')
+  revalidatePath('/admin')
+  revalidatePath('/agents')
   if (id) revalidatePath(`/property/${id}`)
 }
 
@@ -114,7 +119,7 @@ export async function getPropertyById(propertyId: number) {
   if (!propertyId || Number(propertyId) < RESET_EPOCH_ID) return null
   try {
     const p = await getPropertyRecord(Number(propertyId))
-    if (!p || p.is_sold) return null
+    if (!p || p.is_sold || p.is_archived) return null
     return { ...p, agents: p.agents || (await findAgentById(p.agent_id)) }
   } catch (err) {
     console.error('[properties] get failed:', (err as Error).message)
@@ -140,6 +145,7 @@ export async function getSoldPropertiesArchive() {
       soldAt: p.sold_at ? new Date(p.sold_at).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently',
       description: p.description || 'Verified student accommodation leased through UniNest.',
       amenitiesOrCondition: p.amenities?.length ? p.amenities : ['Verified Listing'],
+      mediaPurged: Boolean(p.media_purged_at),
     }))
   } catch (err) {
     console.error('[properties] sold archive failed:', (err as Error).message)
@@ -227,10 +233,83 @@ export async function addProperty(prevState: any, formData: FormData) {
   }
 }
 
+export async function updateProperty(
+  propertyId: number,
+  patch: {
+    title?: string
+    type?: string
+    rent?: string
+    location?: string
+    distance?: string
+    campus?: string
+    description?: string
+  }
+) {
+  const { user, agent, isAgent, isSuperAdmin } = await getSessionContext()
+  if (!user || !isAgent) return { error: 'Only verified UniNest agents can edit listings.' }
+
+  const existing = await getPropertyRecord(Number(propertyId))
+  if (!existing) return { error: 'Listing not found.' }
+  if (!isSuperAdmin && (!agent || Number(existing.agent_id) !== Number(agent.id))) {
+    return { error: 'You can only edit listings assigned to your agent account.' }
+  }
+
+  const nextRent =
+    patch.rent !== undefined
+      ? (/^ksh/i.test(patch.rent.trim()) ? patch.rent.trim() : `Ksh ${patch.rent.trim()}`)
+      : undefined
+  const nextLocation = patch.location !== undefined ? patch.location.trim() : undefined
+  const nextTitle = patch.title !== undefined ? patch.title.trim() : undefined
+
+  try {
+    const updated = await updateCloudProperty(Number(propertyId), {
+      title: nextTitle,
+      type: patch.type !== undefined ? patch.type.trim() : undefined,
+      rent: nextRent,
+      location: nextLocation,
+      distance: patch.distance !== undefined ? patch.distance.trim() : undefined,
+      campus:
+        patch.campus !== undefined
+          ? patch.campus.trim() || null
+          : nextLocation || nextTitle
+            ? detectCampus(`${nextLocation ?? existing.location} ${nextTitle ?? existing.title}`)
+            : undefined,
+      description: patch.description !== undefined ? patch.description.trim() : undefined,
+    })
+    refreshListingPages(Number(propertyId))
+    return { success: true, property: updated }
+  } catch (err) {
+    return { error: `Could not update listing: ${(err as Error).message}` }
+  }
+}
+
+export async function archiveProperty(propertyId: number, archived: boolean) {
+  const { user, agent, isAgent, isSuperAdmin } = await getSessionContext()
+  if (!user || !isAgent) return { error: 'Only verified UniNest agents can archive listings.' }
+
+  const existing = await getPropertyRecord(Number(propertyId))
+  if (!existing) return { error: 'Listing not found.' }
+  if (!isSuperAdmin && (!agent || Number(existing.agent_id) !== Number(agent.id))) {
+    return { error: 'You can only archive listings assigned to your agent account.' }
+  }
+
+  try {
+    await setCloudPropertyArchived(Number(propertyId), archived)
+    refreshListingPages(Number(propertyId))
+    return { success: true }
+  } catch (err) {
+    return { error: `Could not update archive status: ${(err as Error).message}` }
+  }
+}
+
 export async function deleteProperty(propertyId: number) {
-  const { user, agent } = await getSessionContext()
+  const { user, isSuperAdmin } = await getSessionContext()
   if (!user) return { error: 'You must be signed in to delete a property.' }
-  if (!agent) return { error: 'Only verified agents can delete properties.' }
+  if (!isSuperAdmin) {
+    return {
+      error: 'Verified agents can archive or mark listings sold, but only Super Admin can permanently delete.',
+    }
+  }
   try {
     await removeCloudProperty(Number(propertyId))
     refreshListingPages(Number(propertyId))
@@ -241,9 +320,15 @@ export async function deleteProperty(propertyId: number) {
 }
 
 export async function markPropertyAsSold(propertyId: number) {
-  const { user, agent } = await getSessionContext()
-  if (!user) return { error: 'You must be signed in as a verified agent to mark a house as taken.' }
-  if (!agent) return { error: 'Only verified agents can mark houses as taken.' }
+  const { user, agent, isAgent, isSuperAdmin } = await getSessionContext()
+  if (!user || !isAgent) return { error: 'Only verified agents can mark houses as taken.' }
+
+  const existing = await getPropertyRecord(Number(propertyId))
+  if (!existing) return { error: 'That listing no longer exists.' }
+  if (!isSuperAdmin && (!agent || Number(existing.agent_id) !== Number(agent.id))) {
+    return { error: 'You can only mark listings assigned to your agent account as sold.' }
+  }
+
   try {
     const ok = await markCloudPropertySold(Number(propertyId))
     if (!ok) return { error: 'That listing no longer exists.' }

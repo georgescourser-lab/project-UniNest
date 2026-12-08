@@ -4,7 +4,7 @@ import { createClient } from '@/utils/supabase/server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { ensureUserInSupabase, normalizeUserUuid } from '@/lib/supabaseUsers'
-import { findAgentByEmail } from '@/lib/access'
+import { findAgentByEmail, SUPER_ADMIN_EMAILS } from '@/lib/access'
 import {
   SESSION_COOKIE_NAME,
   type SessionUser,
@@ -54,12 +54,17 @@ export async function syncUserSession(input: { accessToken?: string | null } & R
   if (!verified) return { success: false, error: 'Session could not be verified.' }
   if (!(await setSessionCookie(verified))) return { success: false, error: 'Session could not be saved.' }
   const agent = await findAgentByEmail(verified.email)
+  const isSuperAdmin = Boolean(
+    SUPER_ADMIN_EMAILS.includes(verified.email.toLowerCase()) || agent?.role === 'super_admin'
+  )
+  const role = isSuperAdmin ? ('super_admin' as const) : agent ? ('agent' as const) : ('student' as const)
   return {
     success: true,
     user: {
       ...verified,
-      role: agent ? ('agent' as const) : ('student' as const),
-      isVerifiedAgent: Boolean(agent),
+      role,
+      isVerifiedAgent: isSuperAdmin || Boolean(agent),
+      isSuperAdmin,
     },
   }
 }
